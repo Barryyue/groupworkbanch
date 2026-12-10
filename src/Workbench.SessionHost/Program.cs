@@ -14,16 +14,17 @@ internal static class Program
     {
         string Option(string key, string fallback) { var i = Array.IndexOf(args, key); return i >= 0 && i + 1 < args.Length ? args[i + 1] : fallback; }
         var pipe = Option("--pipe", Wire.DefaultPipeName);
-        var log = new HostLog(Option("--log", Wire.DefaultLogPath));
+        var log = new HostLog(Option("--log", Wire.DefaultLogPath), bool.Parse(Option("--log-enabled", "true")));
         var replay = int.Parse(Option("--replay-bytes", "1048576"));
-        if (replay is < 8192 or > 1048576) throw new ArgumentOutOfRangeException(nameof(replay));
+        if (!bool.Parse(Option("--replay-enabled", "true"))) replay = 0;
+        if (replay is < 0 or > 1048576) throw new ArgumentOutOfRangeException(nameof(replay));
         var hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(pipe)));
         using var mutex = new Mutex(true, "Workbench.SessionHost." + hash, out var owned);
         if (!owned) return 0;
         try
         {
             log.Write($"host starting pid={System.Environment.ProcessId} pipe={pipe} replay={replay}");
-            var state = Option("--state", Path.Combine(System.Environment.GetFolderPath(System.Environment.SpecialFolder.LocalApplicationData), "Workbench", $"sessions-{hash[..20]}.json"));
+            var state = Option("--state", Wire.DefaultStatePath(pipe));
             new Server(pipe, replay, log, state).RunAsync().GetAwaiter().GetResult();
             return 0;
         }
@@ -32,18 +33,19 @@ internal static class Program
     }
 }
 
-internal sealed class HostLog(string path)
+internal sealed class HostLog(string path, bool enabled = true)
 {
     private readonly object _gate = new();
     public void Write(string message)
     {
+        if (!enabled) return;
         try
         {
             lock (_gate)
             {
                 Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(path))!);
                 // Bound diagnostics independently of session replay. Never log input, output or environment values.
-                if (File.Exists(path) && new FileInfo(path).Length > 4 * 1024 * 1024) File.WriteAllText(path, "");
+                if (File.Exists(path) && new FileInfo(path).Length > 4 * 1024 * 1024) File.Move(path, path + ".1", overwrite: true);
                 File.AppendAllText(path, $"{DateTimeOffset.Now:O} {message}{System.Environment.NewLine}");
             }
         }
@@ -57,6 +59,10 @@ internal sealed class Server(string pipeName, int replayLimit, HostLog log, stri
     private readonly ConcurrentDictionary<string, SessionInfo> _history = new(StringComparer.Ordinal);
     private readonly SemaphoreSlim _management = new(1);
     private readonly object _stateGate = new();
+    private readonly CancellationTokenSource _stopping = new();
+    private long _revision;
+    private long _savedRevision;
+    private void MarkDirty() => Interlocked.Increment(ref _revision);
 
     private SessionInfo[] Snapshot() => _sessions.Values.Select(s => s.Info)
         .Concat(_history.Values.Where(s => !_sessions.ContainsKey(s.Id))).OrderBy(s => s.CreatedAt).ToArray();
@@ -66,7 +72,7 @@ internal sealed class Server(string pipeName, int replayLimit, HostLog log, stri
         {
             if (!File.Exists(statePath)) return;
             foreach (var info in System.Text.Json.JsonSerializer.Deserialize(File.ReadAllText(statePath), ProtocolJsonContext.TypeInfo<List<SessionInfo>>()) ?? [])
-                _history[info.Id] = info with { State = "exited", Pid = 0, ExitCode = info.ExitCode ?? -1 };
+                _history[info.Id] = info with { State = "exited", Pid = 0, ExitCode = info.ExitCode ?? -1, RestoredFromState = true };
         }
         catch (Exception ex) { log.Write($"state load: {ex.Message}"); }
     }
@@ -76,10 +82,13 @@ internal sealed class Server(string pipeName, int replayLimit, HostLog log, stri
         {
             lock (_stateGate)
             {
+                var revision = Interlocked.Read(ref _revision);
+                if (revision == _savedRevision) return;
                 var target = Path.GetFullPath(statePath);
                 Directory.CreateDirectory(Path.GetDirectoryName(target)!);
                 File.WriteAllText(target + ".tmp", System.Text.Json.JsonSerializer.Serialize(Snapshot().ToList(), ProtocolJsonContext.TypeInfo<List<SessionInfo>>()));
                 File.Move(target + ".tmp", target, overwrite: true);
+                _savedRevision = revision;
             }
         }
         catch (Exception ex) { log.Write($"state save: {ex.Message}"); }
@@ -88,15 +97,24 @@ internal sealed class Server(string pipeName, int replayLimit, HostLog log, stri
     public async Task RunAsync()
     {
         LoadState();
-        _ = Task.Run(async () => { while (true) { await Task.Delay(1000); SaveState(); } });
-        while (true)
+        var persistence = Task.Run(async () =>
         {
-            var pipe = new NamedPipeServerStream(pipeName, PipeDirection.InOut, NamedPipeServerStream.MaxAllowedServerInstances,
-                PipeTransmissionMode.Byte, PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
-            try { await pipe.WaitForConnectionAsync(); }
-            catch { pipe.Dispose(); throw; }
-            _ = ServeAsync(pipe); // Each handler owns and catches its errors; accept another client immediately.
+            try { while (true) { await Task.Delay(500, _stopping.Token); SaveState(); } }
+            catch (OperationCanceledException) when (_stopping.IsCancellationRequested) { }
+        });
+        try
+        {
+            while (!_stopping.IsCancellationRequested)
+            {
+                var pipe = new NamedPipeServerStream(pipeName, PipeDirection.InOut, NamedPipeServerStream.MaxAllowedServerInstances,
+                    PipeTransmissionMode.Byte, PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
+                try { await pipe.WaitForConnectionAsync(_stopping.Token); }
+                catch { pipe.Dispose(); throw; }
+                _ = ServeAsync(pipe);
+            }
         }
+        catch (OperationCanceledException) when (_stopping.IsCancellationRequested) { }
+        finally { _stopping.Cancel(); await persistence; SaveState(); }
     }
 
     private HostedSession Get(string id) => _sessions.TryGetValue(id, out var session) ? session : throw new KeyNotFoundException($"Session '{id}' does not exist");
@@ -135,6 +153,7 @@ internal sealed class Server(string pipeName, int replayLimit, HostLog log, stri
                         }
                         var resultObject = await ControlAsync(request);
                         await Send(Message.Create(request.Id, "ok", resultObject));
+                        if (request.Action == "shutdown") { _stopping.Cancel(); return; }
                     }
                     catch (Exception ex)
                     {
@@ -188,13 +207,20 @@ internal sealed class Server(string pipeName, int replayLimit, HostLog log, stri
 
     private async Task<object?> ControlAsync(Message request)
     {
-        if (request.Action == "ping") return new HostInfo(System.Environment.ProcessId, Wire.ProtocolVersion);
+        if (request.Action == "ping") return new HostInfo(System.Environment.ProcessId, Wire.ProtocolVersion, System.Reflection.CustomAttributeExtensions.GetCustomAttribute<System.Reflection.AssemblyInformationalVersionAttribute>(typeof(Program).Assembly)?.InformationalVersion?.Split('+' )[0]);
         if (request.Action == "list") return Snapshot();
         await _management.WaitAsync();
         try
         {
+            if (_stopping.IsCancellationRequested) throw new InvalidOperationException("Host is stopping");
             switch (request.Action)
             {
+                case "shutdown":
+                    SaveState();
+                    foreach (var session in _sessions.Values) await session.ReleaseAsync();
+                    MarkDirty();
+                    SaveState();
+                    return true;
                 case "create":
                 {
                     var spec = Validate(request.Get<LaunchSpec>());
@@ -245,7 +271,7 @@ internal sealed class Server(string pipeName, int replayLimit, HostLog log, stri
                 default: throw new InvalidOperationException($"Unknown action '{request.Action}'");
             }
         }
-        finally { SaveState(); _management.Release(); }
+        finally { MarkDirty(); SaveState(); _management.Release(); }
     }
 
     private async Task<HostedSession> SpawnAsync(LaunchSpec spec)
@@ -261,7 +287,7 @@ internal sealed class Server(string pipeName, int replayLimit, HostLog log, stri
             Cols = spec.Columns, Rows = spec.Rows, Name = "xterm-256color", UseAsyncIo = true, VerbatimCommandLine = false
         }, default));
         log.Write($"created {spec.Id} pid={pty.Pid} executable={spec.Executable}");
-        return new HostedSession(spec, pty, replayLimit, log);
+        return new HostedSession(spec, pty, replayLimit, log, MarkDirty);
     }
 
     private static string ResolveUnixExecutable(LaunchSpec spec)

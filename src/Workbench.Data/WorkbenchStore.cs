@@ -266,7 +266,7 @@ public sealed class WorkbenchStore
     {
         ArgumentNullException.ThrowIfNull(value); RequireId(value.Id);
         ArgumentException.ThrowIfNullOrWhiteSpace(value.Name); ArgumentNullException.ThrowIfNull(value.Executable);
-        ArgumentNullException.ThrowIfNull(value.Color); ValidateArguments(value.Arguments); ValidateEnvironment(value.Environment);
+        ArgumentNullException.ThrowIfNull(value.Color); ValidateArguments(value.Arguments); ValidateArguments(value.ResumeArguments); ValidateEnvironment(value.Environment);
     }
     private static void ValidateArguments(List<string>? arguments)
     {
@@ -277,12 +277,27 @@ public sealed class WorkbenchStore
     {
         ArgumentNullException.ThrowIfNull(value);
         if (value.DefaultShell is not ("powershell" or "cmd" or "bash" or "sh")) throw new ArgumentException("DefaultShell must be powershell, cmd, bash or sh.");
+        if (value.CloseOnExit is not ("graceful" or "always" or "never")) throw new ArgumentException("CloseOnExit must be graceful, always or never.");
+        if (value.RestoreOnHostRestart is not ("ask" or "auto" or "never")) throw new ArgumentException("RestoreOnHostRestart must be ask, auto or never.");
         if (value.Theme is not ("dark" or "light")) throw new ArgumentException("Theme must be dark or light.");
         if (!double.IsFinite(value.FontSize) || value.FontSize <= 0) throw new ArgumentException("FontSize must be positive and finite.");
         if (!double.IsFinite(value.TerminalBackgroundOpacity) || value.TerminalBackgroundOpacity is < 0 or > 100) throw new ArgumentException("TerminalBackgroundOpacity must be between 0 and 100.");
+        if (!double.IsFinite(value.SidebarWidth) || value.SidebarWidth is < 160 or > 480) throw new ArgumentException("SidebarWidth must be between 160 and 480.");
         if (value.TerminalBackground is null || (value.TerminalBackground != "theme" && !System.Text.RegularExpressions.Regex.IsMatch(value.TerminalBackground, @"^#[0-9A-Fa-f]{6}$"))) throw new ArgumentException("TerminalBackground must be theme or #RRGGBB.");
         ArgumentException.ThrowIfNullOrWhiteSpace(value.FontFamily); ArgumentNullException.ThrowIfNull(value.GlobalProxy);
         ValidateEnvironment(value.GlobalEnvironment);
+        ValidateShortcuts(value.Shortcuts);
+    }
+    private static void ValidateShortcuts(Dictionary<string, string>? shortcuts)
+    {
+        ArgumentNullException.ThrowIfNull(shortcuts);
+        foreach (var (id, gesture) in shortcuts)
+        {
+            if (string.IsNullOrWhiteSpace(id) || id.Length > 64 || id.Contains('\0'))
+                throw new ArgumentException("Shortcut command ids must be non-empty and at most 64 characters.");
+            if (string.IsNullOrWhiteSpace(gesture) || gesture.Length > 64 || gesture.Contains('\0') || gesture.Contains('\n'))
+                throw new ArgumentException("Shortcut gestures must be non-empty and at most 64 characters.");
+        }
     }
     private static void Validate(SavedLayout value)
     {

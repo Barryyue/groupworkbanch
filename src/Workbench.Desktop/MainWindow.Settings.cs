@@ -1,6 +1,8 @@
 using System.Diagnostics;
 using System.Text.Json;
+using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Platform.Storage;
 using Workbench.Data;
@@ -25,17 +27,35 @@ public sealed partial class MainWindow
         var terminalBackground = d.Text("终端背景色",_settings.TerminalBackground,"theme 或 #RRGGBB");
         var terminalOpacity = d.Text("终端背景不透明度 %",_settings.TerminalBackgroundOpacity.ToString(System.Globalization.CultureInfo.InvariantCulture),"0 为透明，100 为不透明");
         var tray = d.Check("关闭窗口时收起到托盘",_settings.CloseToTray);
+        var exitModes = new[] { "graceful", "always", "never" };
+        var closeOnExit = d.Select("进程退出后", new[] { "正常退出关闭，错误退出保留", "总是关闭", "总是保留" }, Math.Max(0, Array.IndexOf(exitModes, _settings.CloseOnExit)));
+        var restoreModes = new[] { "ask", "auto", "never" };
+        var restore = d.Select("后台重启后恢复会话", new[] { "保留历史，提示手动重启", "自动重启历史会话", "丢弃历史会话" }, Math.Max(0, Array.IndexOf(restoreModes, _settings.RestoreOnHostRestart)));
+        var confirmClose = d.Check("关闭运行中的终端前确认", _settings.ConfirmCloseRunningSessions);
+        var sidebarTerminals = d.Check("在侧栏工作区下显示终端节点（默认只显示工作区）", _settings.ShowSidebarTerminals);
+        var replay = d.Check("保留终端回放（重启界面及后台后生效）", _settings.ReplayEnabled);
+        var logging = d.Check("启用后台日志（重启界面及后台后生效）", _settings.LogEnabled);
         var proxy = d.Text("全局代理",_settings.GlobalProxy,"http://127.0.0.1:7890");
         var env = d.Text("全局环境变量",FormDialog.FormatEnvironment(_settings.GlobalEnvironment),"KEY=VALUE，每行一项",true);
         d.Note("终端快捷键：Ctrl+Tab / Ctrl+Shift+Tab 切换工作区；Ctrl+Shift+C/V 复制/粘贴；Ctrl+Plus/Minus/0 缩放；Shift+PgUp/PgDn 翻页；Ctrl+Shift+Home/End 跳到首尾。Ctrl+C 在选中文本时复制，否则向 Shell 发送中断。背景色支持 theme 或 #RRGGBB，透明度 0–100%。");
         d.Note("环境与代理配置应用于新建会话。现有会话保留启动时的环境。配置在本机保存，导出配置也会包含环境变量值。");
         d.Note("工具与数据");
-        var toolsButton = new AButton { Content = "管理工具预设…", HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Stretch };
+        var toolsButton = new Button { Content = "管理工具预设…", Classes = { "flat" } };
         toolsButton.Click += (_, _) => { d.Close(true); ToolsClick(this, new RoutedEventArgs()); };
-        var transferButton = new AButton { Content = "导入 / 导出工作台配置…", HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Stretch };
+        var transferButton = new Button { Content = "导入 / 导出工作台配置…", Classes = { "flat" } };
         transferButton.Click += (_, _) => { d.Close(true); TransferClick(this, new RoutedEventArgs()); };
         d.Fields.Children.Add(toolsButton); d.Fields.Children.Add(transferButton);
-        var updatesButton = new AButton { Content = "版本与更新渠道…", HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Stretch };
+        var shortcutsButton = new Button { Content = "自定义快捷键…", Classes = { "flat" } };
+        shortcutsButton.Click += (_, _) => { d.Close(true); ShortcutsClick(this, new RoutedEventArgs()); };
+        d.Fields.Children.Add(shortcutsButton);
+        var dataButton = new Button { Content = "打开配置目录", Classes = { "flat" } };
+        dataButton.Click += (_, _) =>
+        {
+            var start = new System.Diagnostics.ProcessStartInfo(_store.DataDirectory) { UseShellExecute = true };
+            System.Diagnostics.Process.Start(start);
+        };
+        d.Fields.Children.Add(dataButton);
+        var updatesButton = new Button { Content = "版本与更新渠道…", Classes = { "flat" } };
         updatesButton.Click += (_, _) => { d.Close(true); UpdatesClick(this, new RoutedEventArgs()); };
         d.Fields.Children.Add(updatesButton);
         d.Note("工作区：Ctrl+Shift+T 新建，Ctrl+Tab 切换；Alt+Shift++ / - 分屏，Alt+方向键切换窗格，Alt+Shift+方向键调整大小。Ctrl+Alt+↑/↓ 调整窗口透明度，Ctrl+Alt+0 恢复。F2 重命名，Esc 关闭弹窗。");
@@ -52,11 +72,14 @@ public sealed partial class MainWindow
                 ColorTheme = AppThemeCatalog.Presets[Math.Clamp(colorTheme.SelectedIndex, 0, AppThemeCatalog.Presets.Count - 1)].Id,
                 DefaultShell = shellChoices[Math.Clamp(shell.SelectedIndex, 0, shellChoices.Length - 1)].ToLowerInvariant(),
                 FontFamily = font.Text ?? "Cascadia Mono", FontSize = value, TerminalBackground = bg, TerminalBackgroundOpacity = opacity,
-                CloseToTray = tray.IsChecked == true, ReplayEnabled = _settings.ReplayEnabled,
-                LogEnabled = _settings.LogEnabled, GlobalProxy = proxy.Text?.Trim() ?? "",
+                CloseToTray = tray.IsChecked == true, ReplayEnabled = replay.IsChecked == true,
+                CloseOnExit = exitModes[Math.Clamp(closeOnExit.SelectedIndex, 0, 2)], RestoreOnHostRestart = restoreModes[Math.Clamp(restore.SelectedIndex, 0, 2)],
+                ConfirmCloseRunningSessions = confirmClose.IsChecked == true,
+                ShowSidebarTerminals = sidebarTerminals.IsChecked == true,
+                LogEnabled = logging.IsChecked == true, GlobalProxy = proxy.Text?.Trim() ?? "",
                 GlobalEnvironment = FormDialog.ParseEnvironment(env.Text)
             };
-            _store.SaveSettings(updated); _settings = updated; await ApplyThemeAsync();
+            _store.SaveSettings(updated); _settings = updated; RefreshShortcuts(); await ApplyThemeAsync(); RenderNavigation();
         });
         return d;
     }
@@ -67,7 +90,7 @@ public sealed partial class MainWindow
         var name = d.Text("项目名称",project.Name); var directory = d.Text("项目目录",project.Directory);
         var favorite = d.Check("收藏，置顶显示",project.IsFavorite);
         var env = d.Text("项目环境变量",FormDialog.FormatEnvironment(project.Environment),"KEY=VALUE，每行一项",true);
-        var remove = new AButton { Content = "移除项目" };
+        var remove = new Button { Content = "移除项目", Classes = { "flat" }, HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Left };
         remove.Click += async (_,_) => await Guard(async () =>
         {
             if(await ConfirmAsync("移除项目","移除项目配置后，目录文件和已有后台进程仍保留。"))
@@ -102,14 +125,16 @@ public sealed partial class MainWindow
         var picker = d.Select("编辑工具",new[]{"＋ 新建工具"}.Concat(_tools.Select(t => t.Name)));
         var name = d.Text("显示名称"); var exe = d.Text("程序或完整路径", "", "pwsh.exe / claude / codex / 自定义程序");
         var args = d.Text("启动参数 · JSON 数组","[]","[\"--flag\"]");
+        var resume = d.Text("历史恢复参数 · JSON 数组", "[]", "预留模板，例如 [\"--continue\"]；重启仍使用原启动参数");
         var env = d.Text("工具环境变量","","KEY=VALUE，每行一项",true);
         picker.SelectionChanged += (_,_) =>
         {
             var t = picker.SelectedIndex > 0 ? _tools[picker.SelectedIndex-1] : null;
             name.Text = t?.Name ?? ""; exe.Text = t?.Executable ?? "";
+            resume.Text = JsonSerializer.Serialize(t?.ResumeArguments ?? [], DesktopJsonContext.Instance.ListString);
             args.Text = JsonSerializer.Serialize(t?.Arguments ?? [], DesktopJsonContext.Instance.ListString); env.Text = t is null ? "" : FormDialog.FormatEnvironment(t.Environment);
         };
-        var delete = new AButton { Content = "删除所选预设" };
+        var delete = new Button { Content = "删除所选预设", Classes = { "flat" }, HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Left };
         delete.Click += async (_,_) => await Guard(() =>
         {
             if(picker.SelectedIndex > 0)
@@ -128,7 +153,7 @@ public sealed partial class MainWindow
             var updated = new ToolProfile
             {
                 Id = existing?.Id ?? Guid.NewGuid().ToString("N"), Name = name.Text.Trim(), Executable = exe.Text.Trim(),
-                Arguments = FormDialog.ParseArguments(args.Text), Environment = FormDialog.ParseEnvironment(env.Text),
+                Arguments = FormDialog.ParseArguments(args.Text), ResumeArguments = FormDialog.ParseArguments(resume.Text), Environment = FormDialog.ParseEnvironment(env.Text),
                 Color = existing?.Color ?? "#7C8CFF"
             };
             _store.SaveTool(updated);
@@ -142,13 +167,13 @@ public sealed partial class MainWindow
     {
         var d = new FormDialog("导入 / 导出配置",450);
         d.Note("JSON 包含项目、工具、全局设置及布局。环境变量以原值导出；终端进程和终端输出不在配置包中。");
-        var export = new AButton { Content = "导出配置到 JSON" };
+        var export = new Button { Content = "导出配置到 JSON", Classes = { "flat" } };
         export.Click += async (_,_) => await Guard(async () =>
         {
             var file = await StorageProvider.SaveFilePickerAsync(new FilePickerSaveOptions { Title = "导出配置", SuggestedFileName = "termfold.json", DefaultExtension = "json" });
             if(file?.TryGetLocalPath() is {} path) { await _store.ExportAsync(path); Notice("配置已导出。"); d.Close(true); }
         });
-        var import = new AButton { Content = "从 JSON 合并导入" };
+        var import = new Button { Content = "从 JSON 合并导入", Classes = { "flat" } };
         import.Click += async (_,_) => await Guard(async () =>
         {
             var files = await StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions { Title = "导入配置", AllowMultiple = false, FileTypeFilter = new[]{ new FilePickerFileType("JSON 配置") { Patterns = new[]{"*.json"} } } });
@@ -177,34 +202,105 @@ public sealed partial class MainWindow
     });
     private async void CommandClick(object? s,RoutedEventArgs e) => await Guard(async () =>
     {
-        var d = new FormDialog("命令面板",600); var search = d.Text("搜索命令或会话","","输入名称…");
-        var list = new StackPanel { Spacing = 6 }; d.Fields.Children.Add(list);
+        var d = new FormDialog("命令面板",620); var search = d.Text("搜索命令或会话","","输入名称…");
+        var list = new StackPanel { Spacing = 4 }; d.Fields.Children.Add(list);
         var actions = new List<(string Title,Func<Task> Run)>
         {
-            ("＋ 新建默认 Shell  ·  Ctrl+Shift+T / N",NewSessionAsync),
+            ("＋ 当前工作区新终端  ·  Ctrl+Shift+T",NewSessionAsync),
+            ("＋ 新建工作区  ·  Ctrl+Shift+N",NewWorkspaceAsync),
             ("左右分屏  ·  Alt+Shift++",() => CreateShellAsync("vertical")),
             ("上下分屏  ·  Alt+Shift+-",() => CreateShellAsync("horizontal")),
             ("单屏，保留当前终端",SinglePaneAsync),
+            ("重启当前终端",() => Session is {} restartTarget ? RestartSessionAsync(restartTarget.Id) : Task.CompletedTask),
+            ("全部重启此工作区",() => WorkspaceLayout.Current(_layout) is {} restartWorkspace ? RestartWorkspaceAsync(restartWorkspace) : Task.CompletedTask),
             ("搜索终端记录  ·  Ctrl+Shift+F",() => { SearchClick(this,new RoutedEventArgs()); return Task.CompletedTask; }),
-            ("设置当前终端标题  ·  F2",RenameSelectedSessionAsync),
-            ("关闭当前终端并结束进程  ·  Ctrl+Shift+W",Session is {} currentSession ? () => CloseSessionAsync(currentSession.Id) : () => Task.CompletedTask),
+            ("重命名当前终端  ·  F2",RenameSelectedSessionAsync),
+            ("关闭当前终端并结束进程  ·  Ctrl+Shift+W",Session is {} closing ? () => CloseSessionAsync(closing.Id) : () => Task.CompletedTask),
             ("在资源管理器中打开当前工作目录  ·  Ctrl+Shift+E",OpenWorkspaceFolderAsync),
-            ("切换详情面板",() => { InspectorClick(this,new RoutedEventArgs()); return Task.CompletedTask; }),
+            ("切换详情面板  ·  Ctrl+Shift+I",() => { InspectorClick(this,new RoutedEventArgs()); return Task.CompletedTask; }),
             ("新建工具会话…",NewToolSessionAsync),
+            ("添加项目目录  ·  Ctrl+O",() => { AddProjectClick(this,new RoutedEventArgs()); return Task.CompletedTask; }),
             ("添加项目目录",() => { AddProjectClick(this,new RoutedEventArgs()); return Task.CompletedTask; }),
             ("工作台设置",() => { SettingsClick(this,new RoutedEventArgs()); return Task.CompletedTask; }),
             ("工具预设",() => { ToolsClick(this,new RoutedEventArgs()); return Task.CompletedTask; }),
             ("项目设置",() => { ProjectSettingsClick(this,new RoutedEventArgs()); return Task.CompletedTask; }),
             ("切换深色 / 浅色",() => { ThemeClick(this,new RoutedEventArgs()); return Task.CompletedTask; }),
+            ("收起 / 展开左侧面板  ·  Ctrl+B",() => { ToggleSidebar(); return Task.CompletedTask; }),
+            ("筛选项目或会话  ·  Ctrl+F",() => { ShowProjectFilter(true); return Task.CompletedTask; }),
+            ("自定义快捷键…",ShowShortcutsDialogAsync),
+            ("空闲时重启后台",RestartIdleHostAsync),
             ("退出界面，保留后台会话",() => { Quit(); return Task.CompletedTask; })
         };
         actions.AddRange(_sessions.Select(session => ($"切换会话  ·  {session.Name}",(Func<Task>)(() => SelectSessionAsync(session)))));
+        actions.AddRange(_layout.WorkspaceTabs.Select(workspace => ($"切换工作区  ·  {workspace.Name}",(Func<Task>)(() => SelectWorkspaceAsync(workspace)))));
+        // Deduplicate identical titles while keeping the richer command first.
+        var unique = actions.GroupBy(action => action.Title, StringComparer.Ordinal).Select(group => group.First()).ToList();
+        var buttons = new List<Button>();
+        var current = 0;
+        List<(string Title, Func<Task> Run)> visible = [];
+
+        void Highlight()
+        {
+            for (var i = 0; i < buttons.Count; i++)
+            {
+                if (i == current) buttons[i].Classes.Add("active");
+                else buttons[i].Classes.Remove("active");
+            }
+            if (buttons.Count > 0) buttons[current].BringIntoView();
+        }
+        void Move(int delta)
+        {
+            if (buttons.Count == 0) return;
+            current = (current + delta + buttons.Count) % buttons.Count;
+            Highlight();
+        }
+        void Execute(int index)
+        {
+            if (index < 0 || index >= buttons.Count) return;
+            var action = visible[index].Run;
+            d.Close(true);
+            _ = Guard(action);
+        }
+
         void Filter()
         {
-            list.Children.Clear(); foreach(var action in actions.Where(a => a.Title.Contains(search.Text ?? "",StringComparison.OrdinalIgnoreCase)))
-            { var button = new AButton { Content = action.Title, HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Stretch }; button.Click += async (_,_) => { d.Close(true); await Guard(action.Run); }; list.Children.Add(button); }
+            var text = (search.Text ?? "").Trim();
+            var ranked = unique
+                .Select(action => (action, score: text.Length == 0 ? 1
+                    : action.Title.StartsWith(text, StringComparison.OrdinalIgnoreCase) ? 3
+                    : action.Title.Contains(text, StringComparison.OrdinalIgnoreCase) ? 2 : -1))
+                .Where(item => item.score > 0)
+                .OrderByDescending(item => item.score)
+                .ThenBy(item => item.action.Title, StringComparer.OrdinalIgnoreCase)
+                .ToList();
+            visible = ranked.Select(item => item.action).ToList();
+            current = 0; buttons.Clear(); list.Children.Clear();
+            if (visible.Count == 0)
+            {
+                list.Children.Add(new TextBlock { Text = "没有匹配的命令。", Classes = { "muted" }, Margin = new Thickness(4, 8), FontSize = 12 });
+                return;
+            }
+            foreach (var action in visible)
+            {
+                var button = new Button { Content = action.Title, Classes = { "flat" } };
+                var index = buttons.Count;
+                button.Click += (_, _) => Execute(index);
+                button.PointerEntered += (_, _) => { current = index; Highlight(); };
+                buttons.Add(button); list.Children.Add(button);
+            }
+            Highlight();
         }
-        search.TextChanged += (_,_) => Filter(); Filter(); await d.ShowDialog<bool>(this);
+
+        d.AddHandler(KeyDownEvent, (_, keyEvent) =>
+        {
+            if (keyEvent.Key == Key.Down) { keyEvent.Handled = true; Move(1); }
+            else if (keyEvent.Key == Key.Up) { keyEvent.Handled = true; Move(-1); }
+            else if (keyEvent.Key == Key.Enter) { keyEvent.Handled = true; Execute(current); }
+        }, RoutingStrategies.Tunnel);
+        search.TextChanged += (_, _) => Filter();
+        Filter();
+        search.Focus();
+        await d.ShowDialog<bool>(this);
     });
     private async void DiagnoseClick(object? s,RoutedEventArgs e) => await Guard(async () =>
     {

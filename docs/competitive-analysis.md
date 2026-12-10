@@ -3,6 +3,7 @@
 > **最后更新**：2026-12-10
 > **维护方式**：每发现一个新竞品，在「§1 全景图」加一行，在「§6 可借鉴清单」加一条，在「§9 更新日志」记一笔。
 > **判断口径**：只记录**开源或可公开获取**的产品；商业闭源产品单独标注。
+> **深度版**：[competitive-deep-dive.md](competitive-deep-dive.md) —— 2026-12-10 独立重做的页面级核验（20 个竞品），修正了本文 6 处事实错误，并把可借鉴清单落成带代码位置、验收标准与成本估算的 P0/P1/P2 优化项。**两份文档冲突时以深度版为准。**
 
 ---
 
@@ -177,7 +178,7 @@ irm https://raw.githubusercontent.com/codejunction/shelldeck/main/install.ps1 | 
 
 ---
 
-### 2.5 🟠 `Wave Terminal` — 22.1k star，但**已停更**
+### 2.5 🟠 `Wave Terminal` — 22.8k star，**维护模式**（⚠️ 2026-12-10 更正：不是"已停更"）
 
 | 项 | 内容 |
 |---|---|
@@ -189,6 +190,9 @@ irm https://raw.githubusercontent.com/codejunction/shelldeck/main/install.ps1 | 
 **停更证据**（来自 2026-08-17 的第三方竞品分析）
 
 > *"Most important new finding: **development has visibly stalled** — no release since v0.14.5 (2026-04-16) and **zero public commits from founder/CEO Mike Sawka anywhere on GitHub since 2026-05-10**."*
+
+> ⚠️ **2026-12-10 页面级复核：上述结论已过期，不要据此写"已死"。** 实测：最新提交 `2c128dd` 为 **2026-12-10T06:19Z**（抓取当天），最新 tag `v0.14.6-beta.5`（同日），beta 链自 12-05 起连续 6 个。但 **stable 仍停在 `v0.14.5`（2026-04-16）**，且同期提交 `#3629` 把 `CONTRIBUTING.md` 改成 "maintenance-mode expectations"、删除 `ROADMAP.md`。
+> 准确表述：**活跃提交 + 维护模式 + stable 长期不发版** —— 可挖功能，不必怕紧跟。
 
 **这是市场真空。** 22k star 的用户群没有维护者。
 
@@ -206,7 +210,12 @@ irm https://raw.githubusercontent.com/codejunction/shelldeck/main/install.ps1 | 
 | 项目 | 技术栈 / 协议 | 平台 | ★ | 与我们的关系 |
 |---|---|---|---:|---|
 | [dark-hxx/CLI-Manager](https://github.com/dark-hxx/CLI-Manager) | Tauri 2 + React 19 + Rust，AGPL-3.0 | **Windows 完整测试**、macOS；Linux 实验 | 818 | 🔴 **最危险的直接竞品**：同样 Windows 优先、项目分组、守护进程常驻 |
-| [herdrdev/herdr](https://github.com/herdrdev/herdr) | Rust 单二进制，Apache-2.0 | macOS / Linux；Windows beta | 55k（页面显示，存疑待复核） | 🟠 agent 运行时 + 多路复用器，标杆级 |
+| [herdrdev/herdr](https://github.com/herdrdev/herdr) | Rust 单二进制，Apache-2.0 | macOS / Linux；Windows beta（PS 安装） | **55,076（2026-12-10 复核为真）** | 🟠 agent 运行时 + 多路复用器，标杆级：`working/blocked/idle` + socket API + 18 个 agent 的 resume 对照表 + OSC 0/2 标题 |
+| 🆕 [openwong2kim/wmux](https://github.com/openwong2kim/wmux) | TS/Electron + **原生 ConPTY** | Win 10/11、macOS（+iOS 客户端） | 479 | 🔴 **Windows 优先正面撞车**：Fleet 注意力列表（Needs you 置顶）、1 prompt → 8 worktree、手机答权限 |
+| 🆕 [yandanp/Connexio](https://github.com/yandanp/Connexio) | Tauri 2 + Rust | 三平台 | 486（⚠️ 第三方同步值 26，星数可采信度低） | 🔴 项目即工作区：每项目独立终端页、会话持久、任务运行器、SSH、移动端 |
+| 🆕 [jasonsuhari/gridbash](https://github.com/jasonsuhari/gridbash) | Rust 原生，npm 分发 | 三平台 | 132 | 🔴 终端"网格"跑 agent + `ctl list --json` 控制面 + 可选 worktree |
+| 🆕 [dspv/caprock](https://github.com/dspv/caprock) | Go（桌面壳 + 独立 daemon） | 三平台 | 64 | 🔴 跨项目 tabs/分屏 + 花费限额 + 手机审批 |
+| 🆕 [empty-user77/agentty](https://github.com/empty-user77/agentty) | Rust + GPUI + alacritty_terminal | 三平台 | 25 | 🔴 原生 GPU 终端 + 卡片式 token/费用 + 插件体系 |
 | [Ron537/DPlex](https://github.com/Ron537/DPlex) | Electron 39 + React + node-pty，MIT | 三平台 | 22 | 🔴 形态最像我们：分屏 + 项目分组 + AI 会话 |
 | [lucascaro/hive](https://github.com/lucascaro/hive) | Go 守护进程 + Wails GUI，GPL-3.0 | macOS 为主 | 11 | 🟡 架构与我们同构（daemon + GUI） |
 | [kbwo/ccmanager](https://github.com/kbwo/ccmanager) | TypeScript CLI，MIT | 跨平台 | 1.3k | 🟡 worktree × 多 agent 会话 |
@@ -321,7 +330,7 @@ irm https://raw.githubusercontent.com/codejunction/shelldeck/main/install.ps1 | 
 
 | # | 功能 | 来源 | 实现思路 | 成本 |
 |---|---|---|---|---|
-| 1 | **OSC 自动标题** | Zellij / Terry / Cleat | `Iciclecreek.Terminal` 已暴露 `ShellStateChanged`（OSC 133）+ `AttentionRequested`（OSC 1337）+ `NotificationRequested`（OSC 9/99）。在 `BuildPaneAsync` 里订阅，把状态写进 `_paneTitles` | **~30 行** |
+| 1 | **OSC 自动标题** | Zellij / Terry / Cleat | ⚠️ 成本修正：实测 `Iciclecreek.Avalonia.Terminal 4.2.1` 的 **`TerminalControl` 没有 `TitleChanged` 事件**（只有 `TerminalView` 有）。必须照 `OscDirectoryTracker` 的写法在 **Host 侧**解析 `OSC 0/2`，顺带把 `OSC 133/633` 命令边界一起做（→ 状态点）。成本 ~30 行 → **1.5–2 天**。详见深度版 §7.1 P0-2 | **~30 行** |
 | 2 | **标题状态色点** | Conductor | `ToolProfile.Color` 字段已存在但未使用（[Models.cs:19](../src/Workbench.Data/Models.cs#L19)），给每个窗格标题加 4px 色点 | ~10 行 |
 | 3 | ~~补 `Alt+Shift+方向键` 调整窗格大小~~ | Windows Terminal | ✅ **已实现**（`OnKeyDown` → `AdjustActiveSplit`，[MainWindow.axaml.cs:519](../src/Workbench.Desktop/MainWindow.axaml.cs#L519)），本条作废 | — |
 | 4 | **标签恢复（重开最近关闭）** | Terry | 在 `SessionHost` 里保留最近 N 个已退出会话的 `LaunchSpec`，`Ctrl+Shift+T` 长按/`Ctrl+Shift+Z` 恢复 | ~40 行 |
@@ -518,3 +527,4 @@ Get-Process Workbench.SessionHost -EA SilentlyContinue | Stop-Process -Force
 | 2026-12-10 | 初版。收录 5 个核心竞品 + 11 个次级竞品 + 10 个传统终端；建立功能矩阵与可借鉴清单 |
 | 2026-12-10 | 新增 §9 性能实测：本机 Release/R2R 数据、Windows Terminal 对比、内存拆解、优化路线 |
 | 2026-12-10 | 核验修订：新增 §2.6（CLI-Manager、herdr、DPlex、hive、ccmanager、workmux、Terminay、termgrid）及"优势提炼"、§6 #16–18；更正 Terry 技术栈与软肋、shelldeck 体量、"WT 快捷键 1:1"、§6 #3（已实现）；标注 Termul 与 §3 中的若干链接待核实 |
+| 2026-12-10 | **页面级复核 + 深度版**：新增 [competitive-deep-dive.md](competitive-deep-dive.md)。更正 §2.5 Wave（不是停更，是维护模式）、§2.6 herdr（55,076 复核为真）、§6 #1 OSC 标题成本（`TerminalControl` 无 `TitleChanged`，须在 Host 侧解析，30 行 → 1.5–2 天）；新增 wmux / Connexio / gridbash / caprock / agentty 五个 Windows 对手 |

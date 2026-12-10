@@ -1,3 +1,4 @@
+using Avalonia.Controls;
 using Avalonia.Interactivity;
 using AButton = AtomUI.Desktop.Controls.Button;
 
@@ -15,7 +16,7 @@ public sealed partial class MainWindow
         var channel = dialog.Select("更新通道", new[] { "稳定版 stable", "预览版 preview" }, settings.Channel == "preview" ? 1 : 0);
         var startup = dialog.Check("启动时检查更新（仅提示）", settings.CheckOnStartup);
         dialog.Note("stable 接收正式版；preview 接收预览版。切换通道不会降级，安装包仅在确认下载并通过 SHA256 校验后由你手动打开。");
-        var check = new AButton { Content = "保存设置并检查更新…" };
+        var check = new Button { Content = "保存设置并检查更新…", Classes = { "flat" }, HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Left };
         check.Click += async (_, _) => await Guard(async () =>
         {
             settings.Channel = channel.SelectedIndex == 1 ? "preview" : "stable";
@@ -51,7 +52,7 @@ public sealed partial class MainWindow
             using var cancellation = new CancellationTokenSource();
             var progress = new FormDialog("下载更新");
             progress.Note($"正在下载并校验 {update.Asset.FileName}（{update.Asset.Size / 1024 / 1024} MB）…");
-            var cancel = new AButton { Content = "取消下载" };
+            var cancel = new Button { Content = "取消下载", Classes = { "flat" }, HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Left };
             cancel.Click += (_, _) => cancellation.Cancel();
             progress.Fields.Children.Add(cancel);
             progress.Closed += (_, _) => cancellation.Cancel();

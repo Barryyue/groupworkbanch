@@ -5,6 +5,11 @@ using AtomUI.Desktop.Controls.Themes.AntDesign;
 using Avalonia;
 using Microsoft.Data.Sqlite;
 using Serilog;
+using System.Security.Cryptography;
+using System.Text;
+using Workbench.Data;
+using Workbench.Protocol;
+using Workbench.Sessions;
 
 namespace Workbench.Desktop;
 
@@ -17,6 +22,12 @@ internal static class Program
     public static void Main(string[] args)
     {
         VerifyMode = args.Contains("--verify-ui");
+        if (args.Contains("--shutdown-host"))
+        {
+            try { using var client = new SessionClient(CreateSessionClientOptions()); client.ShutdownAsync().GetAwaiter().GetResult(); }
+            catch (Exception ex) { Console.Error.WriteLine(ex.Message); Environment.ExitCode = 1; }
+            return;
+        }
         Directory.CreateDirectory(DataDirectory);
         Log.Logger = new LoggerConfiguration().WriteTo.File(Path.Combine(DataDirectory, "logs", "desktop-.log"),
             rollingInterval: RollingInterval.Day, retainedFileCountLimit: 7).CreateLogger();
@@ -25,6 +36,35 @@ internal static class Program
         finally { Log.CloseAndFlush(); }
     }
 
+    public static SessionClientOptions CreateSessionClientOptions()
+    {
+        var canonical = Path.GetFullPath(DataDirectory).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+        if (OperatingSystem.IsWindows()) canonical = canonical.ToUpperInvariant();
+        var hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(canonical)))[..20];
+        var customData = !string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("TERMFOLD_DATA"))
+            || !string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("GROUPWORKBENCH_DATA"));
+        var pipe = VerifyMode ? "termfold-ui-verify-" + Environment.ProcessId : customData ? "termfold-v1-" + hash : Wire.DefaultPipeName;
+        var statePath = Path.Combine(DataDirectory, VerifyMode ? "verification-host-state.json" : "session-host-state.json");
+        if (!VerifyMode && !customData && !File.Exists(statePath))
+        {
+            var legacyHash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(Wire.DefaultPipeName)))[..20];
+            var legacy = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Workbench", $"sessions-{legacyHash}.json");
+            if (File.Exists(legacy))
+            {
+                Directory.CreateDirectory(DataDirectory);
+                File.Copy(legacy, statePath, overwrite: false);
+            }
+        }
+        var store = new WorkbenchStore(DataDirectory);
+        var settings = store.LoadSettings();
+        return new SessionClientOptions
+        {
+            PipeName = pipe,
+            StatePath = statePath,
+            LogPath = Path.Combine(DataDirectory, "logs", VerifyMode ? "verification-host.log" : "session-host.log"),
+            ReplayEnabled = settings.ReplayEnabled, LogEnabled = settings.LogEnabled
+        };
+    }
     private static string ResolveDataDirectory()
     {
         // Explicit paths never trigger migration; keep existing automation compatible.

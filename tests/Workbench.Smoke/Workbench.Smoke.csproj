@@ -6,6 +6,9 @@
     <Nullable>enable</Nullable>
   </PropertyGroup>
   <ItemGroup>
+    <Compile Include="../../src/Workbench.SessionHost/OscDirectoryTracker.cs" Link="OscDirectoryTracker.cs" />
+  </ItemGroup>
+  <ItemGroup>
     <ProjectReference Include="../../src/Workbench.Sessions/Workbench.Sessions.csproj" />
     <ProjectReference Include="../../src/Workbench.Data/Workbench.Data.csproj" />
     <ProjectReference Include="../../src/Workbench.SessionHost/Workbench.SessionHost.csproj" ReferenceOutputAssembly="false" />

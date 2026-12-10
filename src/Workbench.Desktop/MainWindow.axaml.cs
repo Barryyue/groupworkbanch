@@ -23,10 +23,7 @@ namespace Workbench.Desktop;
 public sealed partial class MainWindow : Window
 {
     private readonly WorkbenchStore _store = new(Program.DataDirectory);
-    private readonly SessionClient _client = new(Program.VerifyMode ? new SessionClientOptions {
-        PipeName = "termfold-ui-verify-" + Environment.ProcessId,
-        LogPath = Path.Combine(Program.DataDirectory,"verification-host.log"),
-        StatePath = Path.Combine(Program.DataDirectory,"verification-host-state.json") } : null);
+    private readonly SessionClient _client = new(Program.CreateSessionClientOptions());
     private List<ProjectProfile> _projects = [];
     private List<ToolProfile> _tools = [];
     private List<SessionInfo> _sessions = [];
@@ -34,13 +31,18 @@ public sealed partial class MainWindow : Window
     private SavedLayout _layout = new();
     private readonly Dictionary<string, TerminalControl> _terminals = [];
     private readonly Dictionary<string, Porta.Pty.IPtyConnection> _connections = [];
+    private readonly HashSet<string> _reportedConnectionErrors = [];
     private readonly DispatcherTimer _timer = new() { Interval = TimeSpan.FromSeconds(3) };
     private readonly DispatcherTimer _gitTimer = new() { Interval = TimeSpan.FromSeconds(15) };
     private readonly SemaphoreSlim _refreshGate = new(1, 1);
     private readonly HashSet<string> _pendingExitedPanes = [];
     private readonly HashSet<string> _collapsedProjectIds = new(StringComparer.Ordinal);
+    private readonly HashSet<string> _collapsedWorkspaceIds = new(StringComparer.Ordinal);
+    private CancellationTokenSource? _noticeDismissal;
+    private Dictionary<string, (Key Key, KeyModifiers Modifiers)> _shortcuts = ShortcutMap.Resolve(null);
     private bool _quitting, _hostConnected;
     private DateTimeOffset _lastHostRetry;
+    private readonly HashSet<string> _restorationHandled = [];
     private TrayIcon? _tray;
     private ProjectProfile? Project => _projects.FirstOrDefault(p => p.Id == _layout.SelectedProjectId);
     private SessionInfo? Session => _sessions.FirstOrDefault(s => s.Id == _layout.SelectedSessionId);
@@ -60,10 +62,10 @@ public sealed partial class MainWindow : Window
         try
         {
             _projects = _store.LoadProjects().ToList(); _tools = _store.LoadTools().ToList();
-            _settings = _store.LoadSettings(); _layout = _store.LoadLayout(); await ApplyThemeAsync();
+            _settings = _store.LoadSettings(); _layout = _store.LoadLayout(); RefreshShortcuts(); ApplySidebarState(); await ApplyThemeAsync();
             if (_projects.Count == 0)
             {
-                var project = new ProjectProfile { Id = Guid.NewGuid().ToString("N"), Name = "groupcli-clone", Directory = Environment.CurrentDirectory };
+                var project = new ProjectProfile { Id = Guid.NewGuid().ToString("N"), Name = Path.GetFileName(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)), Directory = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile) };
                 _store.SaveProject(project); _projects.Add(project); _layout.SelectedProjectId = project.Id;
             }
             if (Project is null) { _layout.SelectedProjectId = _projects[0].Id; }
@@ -82,6 +84,7 @@ public sealed partial class MainWindow : Window
             }
             await RefreshAsync();
             if(Program.VerifyMode) { await RunVerificationAsync(); }
+            else await CheckHostVersionAsync();
             await CheckForUpdatesAsync();
         }
         catch(Exception ex)
@@ -93,6 +96,7 @@ public sealed partial class MainWindow : Window
     private async Task RefreshAsync()
     {
         if (_quitting) { return; }
+        var updateHostWhenIdle = false;
         await _refreshGate.WaitAsync();
         try
         {
@@ -106,21 +110,32 @@ public sealed partial class MainWindow : Window
             var previous = _sessions.ToDictionary(s => s.Id);
             _sessions = (await _client.ListAsync()).ToList();
             _hostConnected = true;
+            await HandleRestoredSessionsAsync();
+            updateHostWhenIdle = _pendingHostUpdate && _sessions.All(session => session.State != "running");
             var current = _sessions.ToDictionary(s => s.Id);
-            var exitedIds = current.Values.Where(session => session.State == "exited").Select(session => session.Id)
-                .Concat(_pendingExitedPanes.Where(id => current.TryGetValue(id, out var now) && now.State == "exited"))
-                .Distinct(StringComparer.Ordinal).ToArray();
+            var exitedIds = current.Values.Where(ShouldCloseExited).Select(s => s.Id).ToArray();
             foreach (var id in exitedIds)
             {
-                if (previous.TryGetValue(id, out var old) && old.State == "running" && current.TryGetValue(id, out var exited))
-                    Notice($"「{exited.Name}」已退出，退出码 {exited.ExitCode}。", false);
                 CloseExitedPane(id);
                 await _client.DeleteAsync(id);
                 _sessions.RemoveAll(session => session.Id == id);
-                _pendingExitedPanes.Remove(id);
             }
-            RenderNavigation();
-            await RenderWorkspaceAsync();
+            _pendingExitedPanes.Clear();
+            var changed = previous.Count != _sessions.Count || _sessions.Any(s => !previous.TryGetValue(s.Id, out var old)
+                || old.Name != s.Name || old.State != s.State || old.Pid != s.Pid || old.ExitCode != s.ExitCode
+                || old.WorkingDirectory != s.WorkingDirectory || old.RestoredFromState != s.RestoredFromState);
+            if (changed || _workspaceKey.Length == 0)
+            {
+                RestoreRunningWorkspaces();
+                RenderNavigation();
+                await RenderWorkspaceAsync();
+            }
+            foreach (var (id, connection) in _connections)
+            {
+                if (connection is Workbench.Sessions.PipePtyConnection { ConnectionError: { } error }
+                    && _reportedConnectionErrors.Add(id))
+                    Notice($"终端输出连接已中断：{error.Message}。可关闭后重新打开窗格以读取现有回放，或重启会话。", true);
+            }
             await RefreshGitStatusAsync();
             C<TextBlock>("HostStatus").Text = $"● LOCAL HOST · {_sessions.Count(s => s.State == "running")} 个运行中";
         }
@@ -131,6 +146,7 @@ public sealed partial class MainWindow : Window
             Log.Warning(ex, "Refresh failed");
         }
         finally { _refreshGate.Release(); }
+        if (updateHostWhenIdle) await RestartIdleHostAsync();
     }
     private void RenderNavigation()
     {
@@ -170,26 +186,102 @@ public sealed partial class MainWindow : Window
             IEnumerable<SessionInfo> visibleChildren = string.IsNullOrEmpty(filter) && collapsed
                 ? Enumerable.Empty<SessionInfo>()
                 : projectMatches ? children : matchingSessions;
-            foreach (var session in visibleChildren)
+            if (!string.IsNullOrEmpty(filter) || !collapsed)
             {
-                var text = new TextBlock { Text = $"{(session.State == "running" ? "●" : "○")}  {session.Name}", TextTrimming = TextTrimming.CharacterEllipsis };
-                var button = new Avalonia.Controls.Button { Content = text, Margin = new Thickness(17,0,0,0), Classes = { "nav" }, FontSize = 12 };
-                if (session.Id == _layout.SelectedSessionId) button.Classes.Add("active");
-                ToolTip.SetTip(button, $"{session.Executable}\n{session.WorkingDirectory}\n{session.State}");
-                button.Click += async (_, _) => await SelectSessionAsync(session);
-                list.Children.Add(button);
+                var ownedIds = new HashSet<string>(StringComparer.Ordinal);
+                foreach (var workspace in _layout.WorkspaceTabs.Where(w => w.ProjectId == p.Id))
+                {
+                    var paneIds = PaneLayout.SessionIds(workspace.Panes).Where(id => children.Any(c => c.Id == id)).ToList();
+                    foreach (var id in paneIds) ownedIds.Add(id);
+                    var matchingIds = projectMatches ? paneIds
+                        : paneIds.Where(id => children.First(c => c.Id == id).Name.Contains(filter, StringComparison.OrdinalIgnoreCase)).ToList();
+                    var workspaceMatches = projectMatches || workspace.Name.Contains(filter, StringComparison.OrdinalIgnoreCase);
+                    if (!workspaceMatches && matchingIds.Count == 0) continue;
+
+                    var workspaceLabel = new TextBlock
+                    {
+                        Text = $"▣  {workspace.Name}", TextTrimming = TextTrimming.CharacterEllipsis,
+                        VerticalAlignment = VerticalAlignment.Center
+                    };
+                    var paneCount = new TextBlock
+                    {
+                        Text = paneIds.Count == 1 ? "终端" : $"{paneIds.Count} 终端", Classes = { "muted" },
+                        FontSize = 11, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(8, 0, 0, 0)
+                    };
+                    var workspaceRow = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto") };
+                    workspaceRow.Children.Add(workspaceLabel); Grid.SetColumn(paneCount, 1); workspaceRow.Children.Add(paneCount);
+                    var workspaceButton = new Avalonia.Controls.Button
+                    {
+                        Content = workspaceRow, Classes = { "nav" }, FontSize = 12.5, Padding = new Thickness(6, 6)
+                    };
+                    if (workspace.Id == _layout.SelectedWorkspaceId) workspaceButton.Classes.Add("active");
+                    var collapsedWorkspace = _collapsedWorkspaceIds.Contains(workspace.Id);
+                    ToolTip.SetTip(workspaceButton, $"{p.Name} · 工作区「{workspace.Name}」\n右键可重命名、全部重启或关闭此工作区");
+                    // The collapse chevron only appears with terminal rows, and sits at the trailing edge so
+                    // the workspace name keeps the same left alignment as every other row.
+                    var workspaceLine = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto"), Margin = new Thickness(14, 0, 0, 0) };
+                    workspaceLine.Children.Add(workspaceButton);
+                    if (_settings.ShowSidebarTerminals)
+                    {
+                        var expander = new Avalonia.Controls.Button
+                        {
+                            Content = collapsedWorkspace ? "▸" : "▾", Classes = { "nav", "workspace-toggle" }, Width = 22, Height = 28,
+                            Padding = new Thickness(0), FontSize = 9, Background = Avalonia.Media.Brushes.Transparent,
+                            HorizontalContentAlignment = HorizontalAlignment.Center, VerticalContentAlignment = VerticalAlignment.Center
+                        };
+                        ToolTip.SetTip(expander, collapsedWorkspace ? "展开此工作区的终端" : "收起此工作区的终端");
+                        expander.Click += (_, _) =>
+                        {
+                            if (!_collapsedWorkspaceIds.Add(workspace.Id)) _collapsedWorkspaceIds.Remove(workspace.Id);
+                            RenderNavigation();
+                        };
+                        Grid.SetColumn(expander, 1); workspaceLine.Children.Add(expander);
+                    }
+                    workspaceButton.Click += async (_, _) => await SelectWorkspaceAsync(workspace);
+                    var restart = new MenuItem { Header = "全部重启此工作区" };
+                    restart.Click += async (_, _) => await Guard(() => RestartWorkspaceAsync(workspace));
+                    var renameWorkspace = new MenuItem { Header = "重命名此工作区…" };
+                    renameWorkspace.Click += async (_, _) => await Guard(() => RenameWorkspaceAsync(workspace));
+                    var moveUp = new MenuItem { Header = "上移工作区" };
+                    moveUp.Click += (_, _) => MoveWorkspace(workspace, -1);
+                    var moveDown = new MenuItem { Header = "下移工作区" };
+                    moveDown.Click += (_, _) => MoveWorkspace(workspace, 1);
+                    var closeWorkspace = new MenuItem { Header = "关闭此工作区" };
+                    closeWorkspace.Click += async (_, _) => await Guard(() => CloseWorkspaceAsync(workspace));
+                    workspaceButton.ContextMenu = new ContextMenu { ItemsSource = new object[] { renameWorkspace, moveUp, moveDown, new Separator(), restart, closeWorkspace } };
+                    list.Children.Add(workspaceLine);
+
+                    foreach (var id in _settings.ShowSidebarTerminals && !collapsedWorkspace ? matchingIds : [])
+                    {
+                        var session = children.First(c => c.Id == id);
+                        var sessionText = new TextBlock { Text = $"{(session.State == "running" ? "●" : "○")}  {session.Name}", TextTrimming = TextTrimming.CharacterEllipsis };
+                        var sessionButton = new Avalonia.Controls.Button { Content = sessionText, Margin = new Thickness(44, 0, 0, 0), Classes = { "nav" }, FontSize = 11.5, Padding = new Thickness(6, 5) };
+                        if (session.Id == _layout.SelectedSessionId) sessionButton.Classes.Add("active");
+                        ToolTip.SetTip(sessionButton, $"{session.Executable}\n{session.WorkingDirectory}\n{session.State}");
+                        sessionButton.Click += async (_, _) => await SelectSessionAsync(session);
+                        list.Children.Add(sessionButton);
+                    }
+                }
+                foreach (var session in visibleChildren.Where(s => !ownedIds.Contains(s.Id)))
+                {
+                    var text = new TextBlock { Text = $"{(session.State == "running" ? "●" : "○")}  {session.Name}", TextTrimming = TextTrimming.CharacterEllipsis };
+                    var button = new Avalonia.Controls.Button { Content = text, Margin = new Thickness(17,0,0,0), Classes = { "nav" }, FontSize = 12 };
+                    if (session.Id == _layout.SelectedSessionId) button.Classes.Add("active");
+                    ToolTip.SetTip(button, $"{session.Executable}\n{session.WorkingDirectory}\n{session.State}");
+                    button.Click += async (_, _) => await SelectSessionAsync(session);
+                    list.Children.Add(button);
+                }
             }
         }
         C<StackPanel>("ProjectEmptyState").IsVisible = visibleProjectCount == 0;
         C<TextBlock>("ProjectEmptyText").Text = filter.Length == 0 ? "还没有项目，添加一个目录开始工作。" : "没有匹配的项目或会话。";
-        C<AButton>("ClearProjectFilterButton").IsVisible = filter.Length > 0;
-        C<AButton>("AddFirstProjectButton").IsVisible = filter.Length == 0;
-        var tabs = C<StackPanel>("SessionTabs"); tabs.Children.Clear();
-        RenderWorkspaceTabs(tabs);
-        C<TextBlock>("ProjectTitle").Text = Project is {} project ? $"{project.Name}  /  工作空间" : "项目工作台";
-        Title = Session is {} titled ? $"{titled.Name} — TermFold" : "TermFold";
+        C<Button>("ClearProjectFilterButton").IsVisible = filter.Length > 0;
+        C<Button>("AddFirstProjectButton").IsVisible = filter.Length == 0;
+
+
         var statusText = C<TextBlock>("StatusText");
-        statusText.Text = Session is {} active ? $"{active.WorkingDirectory}  ·  {active.Name}  ·  {(active.State == "running" ? $"PID {active.Pid}" : $"退出码 {active.ExitCode}")}" : Project?.Directory ?? "添加项目以开始";
+        var oscSuffix = Session is { OscTitle: { Length: > 0 } reported } && reported != Session?.Name ? $"  ·  {reported}" : "";
+        statusText.Text = Session is {} active ? $"{active.WorkingDirectory}  ·  {active.Name}{oscSuffix}  ·  {(active.State == "running" ? $"PID {active.Pid}" : $"退出码 {active.ExitCode}")}" : Project?.Directory ?? "添加项目以开始";
         ToolTip.SetTip(statusText, statusText.Text);
         C<TextBlock>("SessionDetails").Text = Session is {} info ? $"名称  {info.Name}\n程序  {info.Executable}\n参数  {System.Text.Json.JsonSerializer.Serialize(info.Arguments, DesktopJsonContext.Instance.IReadOnlyListString)}\n目录  {info.WorkingDirectory}\n进程  {info.Pid}\n状态  {info.State}\n尺寸  {info.Columns} × {info.Rows}\n创建  {info.CreatedAt.LocalDateTime:g}" : "选择一个会话，查看实际进程与启动信息。";
     }
@@ -204,10 +296,10 @@ public sealed partial class MainWindow : Window
         var term = new TerminalControl { FontFamily = new FontFamily(_settings.FontFamily), FontSize = _settings.FontSize,
             Background = TerminalBackgroundBrush(), Foreground = ResourceBrush("Ink"), ShortcutMode = Iciclecreek.Terminal.ShortcutMode.Terminal,
             Margin = new Thickness(5), HorizontalAlignment = HorizontalAlignment.Stretch, VerticalAlignment = VerticalAlignment.Stretch };
-        var closePaneWhenExited = session.State == "running";
+
         term.ProcessExited += (_, _) =>
         {
-            if (!closePaneWhenExited) return; // Exited history is pruned from the navigation on the next refresh.
+
             Dispatcher.UIThread.Post(async () =>
             {
                 _pendingExitedPanes.Add(session.Id);
@@ -246,38 +338,102 @@ public sealed partial class MainWindow : Window
     private void Notice(string message, bool error = false)
     {
         C<TextBlock>("NoticeText").Text = message; C<TextBlock>("NoticeText").Foreground = error ? Brushes.IndianRed : ResourceBrush("Ink");
+        C<Avalonia.Controls.Button>("NoticeActionButton").IsVisible = false;
         C<Border>("NoticeBorder").IsVisible = true;
+        // Success messages clear themselves; errors stay until dismissed.
+        _noticeDismissal?.Cancel();
+        if (error) return;
+        var cancellation = new CancellationTokenSource();
+        _noticeDismissal = cancellation;
+        _ = Task.Delay(TimeSpan.FromSeconds(6), cancellation.Token).ContinueWith(task =>
+        {
+            if (task.IsCanceled) return;
+            Avalonia.Threading.Dispatcher.UIThread.Post(() =>
+            {
+                if (!cancellation.IsCancellationRequested) C<Border>("NoticeBorder").IsVisible = false;
+            });
+        }, TaskScheduler.Default);
     }
-    private void BeginTitleEditClick(object? sender, RoutedEventArgs e) => BeginSessionTitleEdit();
-    private void BeginSessionTitleEdit()
+    /// <summary>Notice with one optional action button, e.g. restarting a stale idle host.</summary>
+    private void Notice(string message, string actionLabel, Func<Task> action, bool error = false)
     {
-        if (Session is not { } session) return;
-        var editor = C<TextBox>("SessionTitleEdit");
-        editor.Text = session.Name; C<Button>("SessionTitleButton").IsVisible = false; editor.IsVisible = true;
+        Notice(message, error);
+        var button = C<Avalonia.Controls.Button>("NoticeActionButton");
+        button.Content = actionLabel; button.IsVisible = true;
+        button.Click -= NoticeActionClick;
+        button.Tag = action;
+        button.Click += NoticeActionClick;
+    }
+    private async void NoticeActionClick(object? sender, RoutedEventArgs e)
+    {
+        if (sender is not Avalonia.Controls.Button { Tag: Func<Task> action }) return;
+        await Guard(async () => { C<Border>("NoticeBorder").IsVisible = false; await action(); });
+    }
+    internal void HideNotice()
+    {
+        _noticeDismissal?.Cancel();
+        C<Border>("NoticeBorder").IsVisible = false;
+    }
+    private void BeginWorkspaceTitleEditClick(object? sender, RoutedEventArgs e) => BeginWorkspaceTitleEdit();
+    private void BeginWorkspaceTitleEdit()
+    {
+        if (WorkspaceLayout.Current(_layout) is not { } workspace) return;
+        var editor = C<TextBox>("WorkspaceTitleEdit");
+        editor.Text = workspace.Name; C<Button>("WorkspaceTitleButton").IsVisible = false; editor.IsVisible = true;
         editor.Focus(); editor.SelectAll();
     }
-    private async void TitleEditKeyDown(object? sender, KeyEventArgs e)
+    private async void WorkspaceTitleEditKeyDown(object? sender, KeyEventArgs e)
     {
-        if (e.Key == Key.Enter) { e.Handled = true; await CommitSessionTitleEditAsync(); }
-        else if (e.Key == Key.Escape) { e.Handled = true; C<TextBox>("SessionTitleEdit").IsVisible = false; C<Button>("SessionTitleButton").IsVisible = true; }
+        if (e.Key == Key.Enter) { e.Handled = true; await CommitWorkspaceTitleEditAsync(); }
+        else if (e.Key == Key.Escape) { e.Handled = true; CancelWorkspaceTitleEdit(); }
     }
-    private async void TitleEditLostFocus(object? sender, RoutedEventArgs e) => await CommitSessionTitleEditAsync();
-    private async Task CommitSessionTitleEditAsync()
+    private async void WorkspaceTitleEditLostFocus(object? sender, RoutedEventArgs e) => await CommitWorkspaceTitleEditAsync();
+    private void CancelWorkspaceTitleEdit()
     {
-        var editor = C<TextBox>("SessionTitleEdit");
+        C<TextBox>("WorkspaceTitleEdit").IsVisible = false;
+        C<Button>("WorkspaceTitleButton").IsVisible = true;
+        UpdateTitleDisplay();
+    }
+    private async Task CommitWorkspaceTitleEditAsync()
+    {
+        var editor = C<TextBox>("WorkspaceTitleEdit");
         if (!editor.IsVisible) return;
-        editor.IsVisible = false; C<Button>("SessionTitleButton").IsVisible = true;
+        editor.IsVisible = false; C<Button>("WorkspaceTitleButton").IsVisible = true;
         var name = editor.Text?.Trim();
-        if (string.IsNullOrWhiteSpace(name) || Session is not { } session || name == session.Name) { UpdateTitleDisplay(); return; }
-        await Guard(async () => { await _client.RenameAsync(session.Id, name); _workspaceKey = ""; await RefreshAsync(); });
+        if (string.IsNullOrWhiteSpace(name) || WorkspaceLayout.Current(_layout) is not { } workspace || name == workspace.Name)
+        {
+            UpdateTitleDisplay(); return;
+        }
+        await Guard(() => ApplyWorkspaceRenameAsync(workspace, name));
     }
     private void UpdateTitleDisplay()
     {
-        if (this.FindControl<TextBlock>("ProjectTitle") is { } projectTitle) projectTitle.Text = Project?.Name ?? "项目工作台";
-        if (this.FindControl<Button>("SessionTitleButton") is { } titleButton) titleButton.Content = Session?.Name ?? "终端";
-        if (this.FindControl<Button>("MaximizeWindowButton") is { } maxButton)
-            maxButton.Content = WindowState == WindowState.Maximized ? "❐" : "□";
+        var workspaceName = WorkspaceLayout.Current(_layout)?.Name;
+        // The title identifies the folder on disk, not the editable project profile name.
+        var folderName = Project is { } project ? FolderName(project) : null;
+        if (this.FindControl<TextBlock>("ProjectTitle") is { } projectTitle) projectTitle.Text = folderName ?? "项目工作台";
+        if (this.FindControl<Button>("WorkspaceTitleButton") is { } workspaceButton) workspaceButton.Content = workspaceName ?? "工作区";
+        Title = folderName is not null && workspaceName is not null ? $"{folderName} / {workspaceName} — TermFold"
+            : folderName is not null ? $"{folderName} — TermFold" : "TermFold";
     }
+    private static string FolderName(ProjectProfile project)
+    {
+        var trimmed = project.Directory.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+        var name = Path.GetFileName(trimmed);
+        return string.IsNullOrWhiteSpace(name) ? project.Name : name;
+    }
+    private void UnusedTitleAnchor()
+    {
+        if (this.FindControl<Avalonia.Controls.Shapes.Path>("MaximizeWindowIcon") is { } maxIcon)
+            maxIcon.Data = StreamGeometry.Parse(MaximizeGlyph(WindowState == WindowState.Maximized));
+        if (this.FindControl<Button>("MaximizeWindowButton") is { } maxButton)
+            ToolTip.SetTip(maxButton, WindowState == WindowState.Maximized ? "向下还原" : "最大化");
+        if (this.FindControl<Button>("CloseWindowButton") is { } closeButton)
+            ToolTip.SetTip(closeButton, _settings.CloseToTray ? "收起到托盘（后台会话继续）" : "退出界面（后台会话继续）");
+    }
+    internal static string MaximizeGlyph(bool maximized) => maximized
+        ? "M3.5,1.5 H8.5 V6.5 H3.5 Z M1.5,3.5 H6.5 V8.5 H1.5 Z"
+        : "M1.5,1.5 H8.5 V8.5 H1.5 Z";
     private void TitleBarPointerPressed(object? sender, PointerPressedEventArgs e)
     {
         if (!e.GetCurrentPoint(this).Properties.IsLeftButtonPressed) return;
@@ -309,9 +465,16 @@ public sealed partial class MainWindow : Window
         RenderNavigation(); await RenderWorkspaceAsync();
         await RefreshGitStatusAsync();
     });
-    private async void NewSessionClick(object? sender, RoutedEventArgs e) => await Guard(() => CreateShellAsync());
+
     private async Task NewSessionAsync() => await CreateShellAsync();
-    private async Task CreateShellAsync(string? splitOrientation = null)
+    private async Task NewWorkspaceAsync() => await CreateShellAsync(newWorkspace: true);
+    private async void NewWorkspaceClick(object? sender, RoutedEventArgs e) => await Guard(() => CreateShellAsync(newWorkspace: true));
+    /// <summary>
+    /// Creates a terminal. Inside an existing workspace the terminal becomes another pane of that
+    /// workspace unless <paramref name="newWorkspace"/> is set, so a new terminal never silently
+    /// adds a second workspace node for the same directory.
+    /// </summary>
+    private async Task CreateShellAsync(string? splitOrientation = null, bool newWorkspace = false)
     {
         await _createLock.WaitAsync();
         try
@@ -322,31 +485,30 @@ public sealed partial class MainWindow : Window
             var panes = _layout.Panes;
             SaveWorkspaceSnapshot();
             var owningWorkspace = WorkspaceLayout.Current(_layout);
+            var orientation = splitOrientation ?? (newWorkspace || owningWorkspace?.Panes is null ? null : "vertical");
             // Validate before starting a process so a rejected split leaves no orphan session.
-            if(splitOrientation is not null && activeId is not null)
-                PaneLayout.Split(System.Text.Json.JsonSerializer.Deserialize(System.Text.Json.JsonSerializer.Serialize(panes, DesktopJsonContext.Instance.PaneNode), DesktopJsonContext.Instance.PaneNode), activeId, "new-pane", splitOrientation);
+            if(orientation is not null && activeId is not null)
+                PaneLayout.Split(System.Text.Json.JsonSerializer.Deserialize(System.Text.Json.JsonSerializer.Serialize(panes, DesktopJsonContext.Instance.PaneNode), DesktopJsonContext.Instance.PaneNode), activeId, "new-pane", orientation);
             var windows = OperatingSystem.IsWindows();
             var shellName = windows ? (_settings.DefaultShell == "cmd" ? "cmd" : "powershell") : (_settings.DefaultShell == "sh" ? "sh" : "bash");
-            var environment = EnvironmentResolver.Resolve(_settings, _tools.FirstOrDefault(t => t.Id == shellName), project);
-            var diagnostics = new DiagnosticsService();
-            var executable = shellName switch
-            {
-                "cmd" => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), "cmd.exe"),
-                "powershell" => diagnostics.ResolveExecutable("pwsh.exe", project.Directory, environment).FullPath
-                    ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), "WindowsPowerShell", "v1.0", "powershell.exe"),
-                "sh" => diagnostics.ResolveExecutable("sh", project.Directory, environment).FullPath ?? "/bin/sh",
-                _ => diagnostics.ResolveExecutable("bash", project.Directory, environment).FullPath ?? "/bin/bash"
-            };
-            var arguments = shellName switch { "powershell" => new[] { "-NoLogo", "-NoProfile" }, "cmd" => new[] { "/d" }, "bash" => new[] { "--noprofile" }, _ => Array.Empty<string>() };
-            var displayName = shellName switch { "powershell" => "PowerShell", "cmd" => "cmd", _ => shellName };
+            var preset = _tools.FirstOrDefault(t => t.Id == shellName) ?? new ToolProfile {
+                Id = shellName, Name = shellName, Executable = shellName == "powershell" ? "pwsh.exe" : shellName,
+                Arguments = shellName == "powershell" ? ["-NoLogo"] : [] };
+            var launch = EnvironmentResolver.ResolveLaunch(_settings, preset, project);
+            var executable = new DiagnosticsService().ResolveExecutable(launch.Executable, launch.WorkingDirectory, launch.Environment).FullPath ?? launch.Executable;
+            if (shellName == "powershell" && !File.Exists(executable))
+                executable = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), "WindowsPowerShell", "v1.0", "powershell.exe");
+            var arguments = launch.Arguments.ToList();
+            if (Program.VerifyMode && shellName == "powershell" && !arguments.Contains("-NoProfile")) arguments.Add("-NoProfile");
+            var displayName = preset.Name;
             var session = await _client.CreateAsync(new LaunchSpec { Name = displayName, ProjectId = project.Id,
-                Executable = executable, Arguments = arguments, WorkingDirectory = project.Directory, Environment = environment });
-            if(splitOrientation is not null && activeId is not null)
+                Executable = executable, Arguments = arguments, WorkingDirectory = launch.WorkingDirectory, Environment = launch.Environment });
+            if(orientation is not null && activeId is not null)
             {
                 SaveWorkspaceSnapshot();
                 WorkspaceLayout.Select(_layout, owningWorkspace, project.Id);
-                _layout.Panes = PaneLayout.Split(panes, activeId, session.Id, splitOrientation);
-                _layout.SplitOrientation = splitOrientation;
+                _layout.Panes = PaneLayout.Split(panes, activeId, session.Id, orientation);
+                _layout.SplitOrientation = orientation;
             }
             else BeginWorkspace(project.Id, session.Id, displayName);
             _layout.SelectedProjectId = project.Id; _layout.SelectedSessionId = session.Id;
@@ -371,9 +533,9 @@ public sealed partial class MainWindow : Window
         var arguments = dialog.Text("参数 · JSON 数组", "[]", "[\"--flag\", \"含空格的参数\"]");
         var cwd = dialog.Text("工作目录", project.Directory);
         var env = dialog.Text("会话环境变量覆盖", "", "KEY=VALUE，每行一项", true);
-        var first = true;
+
         void SetTool() { if(tool.SelectedIndex < 0) { return; } var preset = _tools[tool.SelectedIndex]; name.Text = preset.Name; executable.Text = preset.Executable; arguments.Text = System.Text.Json.JsonSerializer.Serialize(preset.Arguments, DesktopJsonContext.Instance.ListString); }
-        tool.SelectionChanged += (_, _) => SetTool(); if(first) { SetTool(); first = false; }
+        tool.SelectionChanged += (_, _) => SetTool(); SetTool();
         dialog.Note("仅运行本机已安装的工具。配置按 全局 → 工具 → 项目 → 会话 合并。参数不会经过 Shell 二次解释。");
         dialog.Actions(async () =>
         {
@@ -383,15 +545,14 @@ public sealed partial class MainWindow : Window
             var environment = EnvironmentResolver.Resolve(_settings,preset,project,new ProjectLaunchPlan { Environment = FormDialog.ParseEnvironment(env.Text) });
             var session = await _client.CreateAsync(new LaunchSpec { Name = name.Text!.Trim(), ProjectId = project.Id,
                 Executable = executable.Text!.Trim(), Arguments = FormDialog.ParseArguments(arguments.Text), WorkingDirectory = cwd.Text!, Environment = environment });
-            BeginWorkspace(project.Id, session.Id, name.Text!.Trim()); SaveLayout();
+            AttachSessionToWorkspace(project.Id, session.Id, name.Text!.Trim()); SaveLayout();
         }, "启动会话");
         if(await dialog.ShowDialog<bool>(this)) { _workspaceKey = ""; await RefreshAsync(); }
     }
     private async void VerticalSplitClick(object? s, RoutedEventArgs e) => await Guard(() => CreateShellAsync("vertical"));
     private async void HorizontalSplitClick(object? s, RoutedEventArgs e) => await Guard(() => CreateShellAsync("horizontal"));
     private async void SingleClick(object? sender,RoutedEventArgs e) => await Guard(SinglePaneAsync);
-    private async void RenameClick(object? sender,RoutedEventArgs e) => await Guard(RenameSelectedSessionAsync);
-    private Task RenameSelectedSessionAsync() { BeginSessionTitleEdit(); return Task.CompletedTask; }
+    private Task RenameSelectedSessionAsync() => Session is { } selected ? RenameSessionAsync(selected.Id) : Task.CompletedTask;
     private async Task RenameSessionAsync(string sessionId)
     {
         var session = _sessions.FirstOrDefault(s => s.Id == sessionId);
@@ -407,6 +568,7 @@ public sealed partial class MainWindow : Window
     }
     private async Task CloseSessionAsync(string sessionId)
     {
+        if (!await ConfirmCloseSessionsAsync([sessionId])) return;
         await _refreshGate.WaitAsync();
         try
         {
@@ -428,6 +590,7 @@ public sealed partial class MainWindow : Window
     {
         if(_terminalHosts.Remove(id, out var host) && _terminals.TryGetValue(id, out var attached)) host.Children.Remove(attached);
         if(_terminals.Remove(id,out var terminal)) terminal.DetachConnection();
+        _reportedConnectionErrors.Remove(id);
         if(_connections.Remove(id,out var connection)) connection.Dispose();
     }
     private async Task<bool> ConfirmAsync(string title,string text)
@@ -463,7 +626,7 @@ public sealed partial class MainWindow : Window
     {
         var updated = System.Text.Json.JsonSerializer.Deserialize(System.Text.Json.JsonSerializer.Serialize(_settings, DesktopJsonContext.Instance.AppSettings), DesktopJsonContext.Instance.AppSettings)!;
         updated.Theme = updated.Theme == "dark" ? "light" : "dark";
-        _store.SaveSettings(updated); _settings = updated; await ApplyThemeAsync();
+        _store.SaveSettings(updated); _settings = updated; RefreshShortcuts(); await ApplyThemeAsync();
     });
     private async Task ApplyThemeAsync()
     {
@@ -474,6 +637,8 @@ public sealed partial class MainWindow : Window
         var keys = new[]{"Canvas","Surface","Raised","Line","Ink","Muted","Accent"};
         for(var i=0;i<keys.Length;i++) { Application.Current.Resources[keys[i]] = new SolidColorBrush(Color.Parse(colors[i])); }
         foreach(var terminal in _terminals.Values) { terminal.Background = TerminalBackgroundBrush(); terminal.Foreground = ResourceBrush("Ink"); terminal.FontFamily = new FontFamily(_settings.FontFamily); terminal.FontSize = _settings.FontSize; }
+        // Pane borders capture brush instances when built; refresh them so a theme switch cannot keep the old palette.
+        UpdatePaneHighlights();
         try
         {
             var manager = Application.Current.GetThemeManager();
@@ -490,8 +655,18 @@ public sealed partial class MainWindow : Window
     }
     private void SetupTray()
     {
-        var menu = new NativeMenu(); var open = new NativeMenuItem("打开 TermFold"); open.Click += (_,_) => { Show(); WindowState = WindowState.Normal; Activate(); };
-        var quit = new NativeMenuItem("退出界面（后台会话继续）"); quit.Click += (_,_) => Quit(); menu.Items.Add(open); menu.Items.Add(quit);
+        var menu = new NativeMenu();
+        var open = new NativeMenuItem("打开 TermFold");
+        open.Click += (_,_) => { Show(); WindowState = WindowState.Normal; Activate(); };
+        var newWorkspace = new NativeMenuItem("新建工作区");
+        newWorkspace.Click += (_,_) => Avalonia.Threading.Dispatcher.UIThread.Post(async () => { Show(); Activate(); await Guard(NewWorkspaceAsync); });
+        var restartHost = new NativeMenuItem("重启后台");
+        restartHost.Click += (_,_) => Avalonia.Threading.Dispatcher.UIThread.Post(async () => { Show(); Activate(); await Guard(RestartIdleHostAsync); });
+        var settingsItem = new NativeMenuItem("设置");
+        settingsItem.Click += (_,_) => Avalonia.Threading.Dispatcher.UIThread.Post(() => { Show(); Activate(); SettingsClick(this, new RoutedEventArgs()); });
+        var quit = new NativeMenuItem("退出界面（后台会话继续）");
+        quit.Click += (_,_) => Quit();
+        menu.Items.Add(open); menu.Items.Add(newWorkspace); menu.Items.Add(restartHost); menu.Items.Add(settingsItem); menu.Items.Add(new NativeMenuItemSeparator()); menu.Items.Add(quit);
         _tray = new TrayIcon { ToolTipText = "TermFold · 终端工作台", Menu = menu };
         var iconPath = Path.Combine(AppContext.BaseDirectory,"Assets","app.ico"); if(File.Exists(iconPath)) { _tray.Icon = new WindowIcon(iconPath); Icon = new WindowIcon(iconPath); }
         _tray.Clicked += (_,_) => { Show(); Activate(); }; TrayIcon.SetIcons(Application.Current!,new TrayIcons{_tray});
@@ -504,39 +679,49 @@ public sealed partial class MainWindow : Window
         _client.Dispose(); _tray?.Dispose();
     }
     private void Quit() { _quitting = true; Close(); }
+    private void RefreshShortcuts() => _shortcuts = ShortcutMap.Resolve(_settings.Shortcuts);
+    internal bool ShortcutMatches(string id, Key key, KeyModifiers modifiers) => ShortcutMap.Matches(_shortcuts, id, key, modifiers);
     private async void OnKeyDown(object? s,KeyEventArgs e)
     {
-        if(e.KeyModifiers == (KeyModifiers.Control | KeyModifiers.Shift) && e.Key == Key.P)
-        { e.Handled = true; CommandClick(s,new RoutedEventArgs()); return; }
-        if(e.KeyModifiers == (KeyModifiers.Control | KeyModifiers.Shift) && e.Key == Key.F)
-        { e.Handled = true; SearchClick(s,new RoutedEventArgs()); return; }
-        if(e.KeyModifiers == (KeyModifiers.Control | KeyModifiers.Shift) && e.Key == Key.W)
-        { e.Handled = true; await Guard(() => Session is {} session ? CloseSessionAsync(session.Id) : Task.CompletedTask); return; }
-        if(e.KeyModifiers == (KeyModifiers.Control | KeyModifiers.Shift) && e.Key == Key.E)
-        { e.Handled = true; await Guard(OpenWorkspaceFolderAsync); return; }
-        if(e.KeyModifiers == KeyModifiers.None && e.Key == Key.F2 && !C<TextBox>("SessionTitleEdit").IsVisible)
-        { e.Handled = true; await Guard(RenameSelectedSessionAsync); return; }
-        if (e.KeyModifiers == (KeyModifiers.Alt | KeyModifiers.Shift) && e.Key is Key.Left or Key.Right or Key.Up or Key.Down)
-        { e.Handled = true; AdjustActiveSplit(e.Key); return; }
-        if (e.KeyModifiers == (KeyModifiers.Control | KeyModifiers.Alt) && e.Key is Key.Up or Key.Down or Key.D0)
-        { e.Handled = true; Opacity = e.Key == Key.D0 ? 1.0 : Math.Clamp(Opacity + (e.Key == Key.Up ? 0.05 : -0.05), 0.55, 1.0); return; }
-        if(IsTerminalShortcut(e.Key,e.KeyModifiers))
-        { e.Handled = true; await Guard(() => ExecuteTerminalShortcutAsync(e.Key,e.KeyModifiers)); return; }
-        if(e.KeyModifiers == KeyModifiers.Control && Session is {} session && _terminals.TryGetValue(session.Id,out var term))
-        { if(e.Key is Key.OemPlus or Key.Add) { term.ZoomIn(); e.Handled=true; } else if(e.Key is Key.OemMinus or Key.Subtract) { term.ZoomOut(); e.Handled=true; } else if(e.Key == Key.D0) { term.ResetZoom(); e.Handled=true; } }
+        if (TopLevel.GetTopLevel(this)?.FocusManager?.GetFocusedElement() is TextBox && !IsAlwaysAvailableShortcut(e.Key, e.KeyModifiers))
+            return;
+        if (ShortcutMap.Commands.FirstOrDefault(command => ShortcutMatches(command.Id, e.Key, e.KeyModifiers)) is { } matched)
+        { e.Handled = true; await Guard(() => ExecuteShortcutAsync(matched.Id)); return; }
     }
-    private static bool IsTerminalShortcut(Key key, KeyModifiers modifiers) =>
-        (modifiers == (KeyModifiers.Control | KeyModifiers.Shift) && key is Key.N or Key.T)
-        || (modifiers == (KeyModifiers.Alt | KeyModifiers.Shift) && key is Key.OemPlus or Key.Add or Key.OemMinus or Key.Subtract)
-        || (modifiers == KeyModifiers.Alt && key is Key.Left or Key.Right or Key.Up or Key.Down)
-        || ((modifiers == KeyModifiers.Control || modifiers == (KeyModifiers.Control | KeyModifiers.Shift)) && key == Key.Tab);
-    private async Task ExecuteTerminalShortcutAsync(Key key, KeyModifiers modifiers)
+    private bool IsAlwaysAvailableShortcut(Key key, KeyModifiers modifiers) =>
+        ShortcutMap.Commands.FirstOrDefault(command => ShortcutMatches(command.Id, key, modifiers))?.Id
+            is "terminal.zoom-in" or "terminal.zoom-out" or "terminal.zoom-reset" or "window.opacity-up" or "window.opacity-down" or "window.opacity-reset";
+    internal async Task ExecuteShortcutAsync(string id)
     {
-        if(modifiers == (KeyModifiers.Control | KeyModifiers.Shift) && key is Key.N or Key.T) await NewSessionAsync();
-        else if(modifiers == (KeyModifiers.Alt | KeyModifiers.Shift) && key is Key.OemPlus or Key.Add) await CreateShellAsync("vertical");
-        else if(modifiers == (KeyModifiers.Alt | KeyModifiers.Shift) && key is Key.OemMinus or Key.Subtract) await CreateShellAsync("horizontal");
-        else if(modifiers == KeyModifiers.Alt && key is Key.Left or Key.Right or Key.Up or Key.Down) MovePaneFocus(key);
-        else if(key == Key.Tab && (modifiers == KeyModifiers.Control || modifiers == (KeyModifiers.Control | KeyModifiers.Shift))) await CycleSessionAsync(modifiers == KeyModifiers.Control);
+        switch (id)
+        {
+            case "terminal.new": await NewSessionAsync(); break;
+            case "workspace.new": await NewWorkspaceAsync(); break;
+            case "pane.split-vertical": await CreateShellAsync("vertical"); break;
+            case "pane.split-horizontal": await CreateShellAsync("horizontal"); break;
+            case "pane.focus-left": MovePaneFocus(Key.Left); break;
+            case "pane.focus-right": MovePaneFocus(Key.Right); break;
+            case "pane.focus-up": MovePaneFocus(Key.Up); break;
+            case "pane.focus-down": MovePaneFocus(Key.Down); break;
+            case "workspace.next": await CycleSessionAsync(true); break;
+            case "workspace.previous": await CycleSessionAsync(false); break;
+            case "session.rename": BeginPaneTitleEdit(_layout.SelectedSessionId); break;
+            case "workspace.rename": BeginWorkspaceTitleEdit(); break;
+            case "session.close": if (Session is {} closing) await CloseSessionAsync(closing.Id); break;
+            case "palette.open": CommandClick(this, new RoutedEventArgs()); break;
+            case "terminal.search": SearchClick(this, new RoutedEventArgs()); break;
+            case "folder.open": await OpenWorkspaceFolderAsync(); break;
+            case "project.add": AddProjectClick(this, new RoutedEventArgs()); break;
+            case "project.filter": ShowProjectFilter(true); break;
+            case "sidebar.toggle": ToggleSidebar(); break;
+            case "inspector.toggle": InspectorClick(this, new RoutedEventArgs()); break;
+            case "terminal.zoom-in": if (Session is { } zoomIn && _terminals.TryGetValue(zoomIn.Id, out var zoomInTerminal)) zoomInTerminal.ZoomIn(); break;
+            case "terminal.zoom-out": if (Session is { } zoomOut && _terminals.TryGetValue(zoomOut.Id, out var zoomOutTerminal)) zoomOutTerminal.ZoomOut(); break;
+            case "terminal.zoom-reset": if (Session is { } zoomReset && _terminals.TryGetValue(zoomReset.Id, out var zoomResetTerminal)) zoomResetTerminal.ResetZoom(); break;
+            case "window.opacity-up": Opacity = Math.Clamp(Opacity + 0.05, 0.55, 1.0); break;
+            case "window.opacity-down": Opacity = Math.Clamp(Opacity - 0.05, 0.55, 1.0); break;
+            case "window.opacity-reset": Opacity = 1.0; break;
+        }
     }
     private async Task CycleSessionAsync(bool forward)
     {

@@ -31,13 +31,16 @@ public sealed record SessionInfo
     public string State { get; init; } = "running";
     public int? ExitCode { get; init; }
     public int ExitSignal { get; init; }
+    public bool RestoredFromState { get; init; }
+    /// <summary>Title reported by the shell through OSC 0/2, when it emits one.</summary>
+    public string? OscTitle { get; init; }
     public int Columns { get; init; }
     public int Rows { get; init; }
     public DateTimeOffset CreatedAt { get; init; }
     public required LaunchSpec Launch { get; init; }
 }
 
-public sealed record HostInfo(int ProcessId, int ProtocolVersion);
+public sealed record HostInfo(int ProcessId, int ProtocolVersion, string? ProgramVersion = null);
 public sealed record SessionId(string Id);
 public sealed record RenameRequest(string Id, string Name);
 public sealed record ResizeRequest(int Columns, int Rows);
@@ -92,8 +95,12 @@ public static class Wire
     };
     public static string DefaultPipeName { get; } = "workbench-v1-" + Convert.ToHexString(SHA256.HashData(
         Encoding.UTF8.GetBytes(System.Environment.UserDomainName + "\\" + System.Environment.UserName)))[..20];
-    public static string DefaultLogPath { get; } = Path.Combine(System.Environment.GetFolderPath(
-        System.Environment.SpecialFolder.LocalApplicationData), "Workbench", "logs", "session-host.log");
+    public static string DefaultDataDirectory => Path.GetFullPath(System.Environment.GetEnvironmentVariable("TERMFOLD_DATA")
+        is { Length: > 0 } custom ? custom : Path.Combine(System.Environment.GetFolderPath(
+        System.Environment.SpecialFolder.LocalApplicationData), "TermFold"));
+    public static string DefaultStatePath(string pipeName) => Path.Combine(DefaultDataDirectory, "host",
+        $"sessions-{Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(pipeName)))[..20]}.json");
+    public static string DefaultLogPath => Path.Combine(DefaultDataDirectory, "host", "session-host.log");
 
     private sealed class LineBuffer
     {

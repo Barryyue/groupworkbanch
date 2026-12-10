@@ -4,6 +4,7 @@ artifacts/
 .reference/
 *.log
 .vs/
+.idea/
 *.user
 # Local reference checkouts; production uses NuGet packages.
 third_party/

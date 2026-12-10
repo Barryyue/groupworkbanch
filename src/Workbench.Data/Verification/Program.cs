@@ -193,4 +193,5 @@ var noTrackingStatus = await git.GetStatusAsync(repo);
 Check(noTrackingStatus.Succeeded && noTrackingStatus.Ahead == 0 && noTrackingStatus.Behind == 0, "Git zero counts when upstream is absent");
 
 await File.WriteAllTextAsync(Path.Combine(root, "results.json"), JsonSerializer.Serialize(new { Passed = checks.Count, Checks = checks, DotnetVersion = dotnet.Version.Version }, new JsonSerializerOptions { WriteIndented = true }));
+await LifecycleVerification.RunAsync(root, Check);
 Console.WriteLine($"VERIFIED {checks.Count} checks; evidence: {root}");

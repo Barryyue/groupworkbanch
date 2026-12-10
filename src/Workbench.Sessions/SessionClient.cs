@@ -11,6 +11,8 @@ public sealed record SessionClientOptions
     public string? HostExecutablePath { get; init; }
     public string LogPath { get; init; } = Wire.DefaultLogPath;
     public string? StatePath { get; init; }
+    public bool ReplayEnabled { get; init; } = true;
+    public bool LogEnabled { get; init; } = true;
     public TimeSpan StartupTimeout { get; init; } = TimeSpan.FromSeconds(15);
     public TimeSpan RequestTimeout { get; init; } = TimeSpan.FromSeconds(20);
 }
@@ -45,7 +47,9 @@ public sealed class SessionClient : IDisposable
             if (executable.EndsWith(".dll", StringComparison.OrdinalIgnoreCase)) start.ArgumentList.Add(executable);
             start.ArgumentList.Add("--pipe"); start.ArgumentList.Add(_options.PipeName);
             start.ArgumentList.Add("--log"); start.ArgumentList.Add(_options.LogPath);
-            if (_options.StatePath is { } statePath) { start.ArgumentList.Add("--state"); start.ArgumentList.Add(statePath); }
+            start.ArgumentList.Add("--state"); start.ArgumentList.Add(_options.StatePath ?? Wire.DefaultStatePath(_options.PipeName));
+            start.ArgumentList.Add("--replay-enabled"); start.ArgumentList.Add(_options.ReplayEnabled.ToString());
+            start.ArgumentList.Add("--log-enabled"); start.ArgumentList.Add(_options.LogEnabled.ToString());
             using var process = Process.Start(start) ?? throw new IOException("Host process did not start");
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
             timeout.CancelAfter(_options.StartupTimeout);
@@ -78,6 +82,21 @@ public sealed class SessionClient : IDisposable
         catch (IOException ex) when (ex is not SessionException && !cancellationToken.IsCancellationRequested) { return false; }
     }
 
+    public Task<HostInfo> GetHostInfoAsync(CancellationToken cancellationToken = default) => RequestAsync<HostInfo>("ping", null, cancellationToken);
+
+    /// <summary>Does not start a host. Saves history, stops PTYs and waits for the existing process to exit.</summary>
+    public async Task ShutdownAsync(CancellationToken cancellationToken = default)
+    {
+        if (!await ProbeAsync(cancellationToken).ConfigureAwait(false)) return;
+        var info = await GetHostInfoAsync(cancellationToken).ConfigureAwait(false);
+        using var process = Process.GetProcessById(info.ProcessId);
+        await RequestAsync<bool>("shutdown", null, cancellationToken).ConfigureAwait(false);
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        timeout.CancelAfter(_options.RequestTimeout);
+        await process.WaitForExitAsync(timeout.Token).ConfigureAwait(false);
+        HostProcessId = null;
+    }
+
     public async Task<IReadOnlyList<SessionInfo>> ListAsync(CancellationToken cancellationToken = default) =>
         await RequestAsync<SessionInfo[]>("list", null, cancellationToken).ConfigureAwait(false);
     public Task<SessionInfo> CreateAsync(LaunchSpec spec, CancellationToken cancellationToken = default) => RequestAsync<SessionInfo>("create", spec, cancellationToken);
@@ -99,6 +118,12 @@ public sealed class SessionClient : IDisposable
 
     private async Task<IPtyConnection> AttachCoreAsync(string sessionId, CancellationToken cancellationToken)
     {
+        var transport = await OpenAttachmentAsync(sessionId, cancellationToken).ConfigureAwait(false);
+        return new PipePtyConnection(transport, _options.RequestTimeout, token => OpenAttachmentAsync(sessionId, token));
+    }
+
+    private async Task<AttachmentTransport> OpenAttachmentAsync(string sessionId, CancellationToken cancellationToken)
+    {
         ObjectDisposedException.ThrowIf(_disposed, this);
         var pipe = NewPipe();
         try
@@ -112,7 +137,7 @@ public sealed class SessionClient : IDisposable
             await Wire.WriteAsync(writer, Message.Create(id, "attach", new SessionId(sessionId)), timeout.Token).ConfigureAwait(false);
             var reply = await Wire.ReadAsync(reader, timeout.Token).ConfigureAwait(false) ?? throw new EndOfStreamException("Host disconnected during attach");
             CheckReply(reply, id);
-            return new PipePtyConnection(pipe, reader, writer, reply.Get<AttachResult>(), _options.RequestTimeout);
+            return new AttachmentTransport(pipe, reader, writer, reply.Get<AttachResult>());
         }
         catch { pipe.Dispose(); throw; }
     }

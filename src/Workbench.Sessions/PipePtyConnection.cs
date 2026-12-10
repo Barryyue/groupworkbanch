@@ -7,12 +7,14 @@ using Workbench.Protocol;
 
 namespace Workbench.Sessions;
 
+internal sealed record AttachmentTransport(NamedPipeClientStream Pipe, StreamReader Reader, StreamWriter Writer, AttachResult Attach);
+
 /// <summary>Disposing detaches only. Kill/Stop are explicit management actions. One instance is one attachment.</summary>
 public sealed class PipePtyConnection : IPtyConnection
 {
-    private readonly NamedPipeClientStream _pipe;
-    private readonly StreamReader _reader;
-    private readonly StreamWriter _writer;
+    private NamedPipeClientStream _pipe;
+    private StreamReader _reader;
+    private StreamWriter _writer;
     private readonly SemaphoreSlim _writeGate = new(1);
     private readonly CancellationTokenSource _closed = new();
     private readonly ConcurrentDictionary<string, TaskCompletionSource<Message>> _pending = new();
@@ -21,6 +23,10 @@ public sealed class PipePtyConnection : IPtyConnection
     private readonly TaskCompletionSource<ExitFrame> _exit = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private readonly TimeSpan _requestTimeout;
     private long _expectedOffset;
+    private readonly Func<CancellationToken, Task<AttachmentTransport>> _reconnect;
+    private readonly DateTimeOffset _createdAt;
+    private int _reconnectCount;
+    public int ReconnectCount => Volatile.Read(ref _reconnectCount);
     private int _disposed;
     private readonly Task _receive;
     public string SessionId { get; }
@@ -36,9 +42,11 @@ public sealed class PipePtyConnection : IPtyConnection
     public int ExitSignal => HasExited ? _exit.Task.Result.ExitSignal : 0;
     public event EventHandler<PtyExitedEventArgs>? ProcessExited;
 
-    internal PipePtyConnection(NamedPipeClientStream pipe, StreamReader reader, StreamWriter writer, AttachResult attach, TimeSpan timeout)
+    internal PipePtyConnection(AttachmentTransport transport, TimeSpan timeout, Func<CancellationToken, Task<AttachmentTransport>> reconnect)
     {
-        _pipe = pipe; _reader = reader; _writer = writer; _requestTimeout = timeout;
+        var attach = transport.Attach;
+        _pipe = transport.Pipe; _reader = transport.Reader; _writer = transport.Writer; _requestTimeout = timeout;
+        _reconnect = reconnect; _createdAt = attach.Session.CreatedAt;
         SessionId = attach.Session.Id; Pid = attach.Session.Pid;
         ReplayStart = attach.ReplayStart; ReplayEnd = attach.ReplayEnd; _expectedOffset = ReplayStart;
         ReaderStream = new ChannelReadStream(_output.Reader);
@@ -56,30 +64,49 @@ public sealed class PipePtyConnection : IPtyConnection
         Exception? failure = null;
         try
         {
-            while (await Wire.ReadAsync(_reader, _closed.Token).ConfigureAwait(false) is { } message)
+            while (!_closed.IsCancellationRequested)
             {
-                if (message.Id is { } id)
+                try
                 {
-                    if (_pending.TryRemove(id, out var completion)) completion.TrySetResult(message);
-                    continue;
+                    while (await Wire.ReadAsync(_reader, _closed.Token).ConfigureAwait(false) is { } message)
+                    {
+                        if (message.Id is { } id)
+                        {
+                            if (_pending.TryRemove(id, out var completion)) completion.TrySetResult(message);
+                            continue;
+                        }
+                        switch (message.Action)
+                        {
+                            case "output":
+                                var frame = message.Get<OutputFrame>();
+                                if (frame.Offset > _expectedOffset) throw new InvalidDataException($"Replay gap: expected {_expectedOffset}, oldest available {frame.Offset}");
+                                var skip = _expectedOffset - frame.Offset;
+                                if (skip >= frame.Data.Length) break;
+                                var data = frame.Data.AsSpan((int)skip).ToArray();
+                                // Backpressure stays local. Host drain remains bounded and may detach us;
+                                // reconnect then resumes after the last byte accepted by this queue.
+                                await _output.Writer.WriteAsync(data, _closed.Token).ConfigureAwait(false);
+                                _expectedOffset += data.Length;
+                                break;
+                            case "exit":
+                                var exit = message.Get<ExitFrame>();
+                                _output.Writer.TryComplete();
+                                if (_exit.TrySetResult(exit)) ProcessExited?.Invoke(this, CreateExitedArgs(exit.ExitCode, exit.ExitSignal));
+                                break;
+                            default: throw new InvalidDataException($"Unexpected event '{message.Action}'");
+                        }
+                    }
+                    if (HasExited) return;
+                    throw new EndOfStreamException("Session host disconnected");
                 }
-                switch (message.Action)
+                catch (IOException ex) when (!_closed.IsCancellationRequested)
                 {
-                    case "output":
-                        var frame = message.Get<OutputFrame>();
-                        if (frame.Offset != _expectedOffset) throw new InvalidDataException($"Output discontinuity: expected {_expectedOffset}, got {frame.Offset}");
-                        _expectedOffset += frame.Data.Length;
-                        if (!_output.Writer.TryWrite(frame.Data)) throw new IOException("Terminal consumer is too slow; detach and reattach to recover bounded replay");
-                        break;
-                    case "exit":
-                        var exit = message.Get<ExitFrame>();
-                        _output.Writer.TryComplete();
-                        if (_exit.TrySetResult(exit)) ProcessExited?.Invoke(this, CreateExitedArgs(exit.ExitCode, exit.ExitSignal));
-                        break;
-                    default: throw new InvalidDataException($"Unexpected event '{message.Action}'");
+                    // Commands have unknown acknowledgement status after loss: never replay input/stop.
+                    FailPending(ex);
+                    _pipe.Dispose();
+                    await ReconnectAsync().ConfigureAwait(false);
                 }
             }
-            if (!_closed.IsCancellationRequested) failure = new EndOfStreamException("Session host disconnected");
         }
         catch (OperationCanceledException) when (_closed.IsCancellationRequested) { }
         catch (Exception ex) { failure = ex; }
@@ -87,13 +114,51 @@ public sealed class PipePtyConnection : IPtyConnection
         {
             ConnectionError = failure;
             _output.Writer.TryComplete(failure);
-            foreach (var (id, completion) in _pending)
-                if (_pending.TryRemove(id, out _)) completion.TrySetException(failure ?? new ObjectDisposedException(nameof(PipePtyConnection)));
-            // No synthetic exit on transport loss: the process is still owned by the host.
+            FailPending(failure ?? new ObjectDisposedException(nameof(PipePtyConnection)));
             _pipe.Dispose();
         }
     }
 
+    private void FailPending(Exception error)
+    {
+        foreach (var (id, completion) in _pending)
+            if (_pending.TryRemove(id, out _)) completion.TrySetException(error);
+    }
+
+    private async Task ReconnectAsync()
+    {
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(_closed.Token);
+        timeout.CancelAfter(_requestTimeout);
+        while (true)
+        {
+            timeout.Token.ThrowIfCancellationRequested();
+            AttachmentTransport transport;
+            try { transport = await _reconnect(timeout.Token).ConfigureAwait(false); }
+            catch (IOException) { await Task.Delay(100, timeout.Token).ConfigureAwait(false); continue; }
+            catch (OperationCanceledException) when (!_closed.IsCancellationRequested)
+            {
+                throw new TimeoutException("Terminal host did not accept a reconnect in time");
+            }
+            var attach = transport.Attach;
+            if (attach.Session.Pid != Pid || attach.Session.CreatedAt != _createdAt || attach.Session.RestoredFromState
+                || attach.ReplayStart > _expectedOffset || attach.ReplayEnd < _expectedOffset)
+            {
+                transport.Pipe.Dispose();
+                throw new InvalidDataException($"Session changed or replay gap after disconnect (cursor {_expectedOffset}, available {attach.ReplayStart}..{attach.ReplayEnd}); restart or reopen this pane");
+            }
+            await _writeGate.WaitAsync(_closed.Token).ConfigureAwait(false);
+            try
+            {
+                if (_closed.IsCancellationRequested) { transport.Pipe.Dispose(); _closed.Token.ThrowIfCancellationRequested(); }
+                _reader.Dispose();
+                try { _writer.Dispose(); } catch (IOException) { } catch (ObjectDisposedException) { }
+                _pipe = transport.Pipe; _reader = transport.Reader; _writer = transport.Writer;
+                Interlocked.Increment(ref _reconnectCount);
+            }
+            finally { _writeGate.Release(); }
+            return;
+        }
+    }
     private async Task RequestAsync(string action, object? payload, CancellationToken cancellationToken)
     {
         ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);

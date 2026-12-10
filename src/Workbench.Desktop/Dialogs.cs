@@ -18,17 +18,31 @@ internal sealed class FormDialog : Window
         WindowDecorations = WindowDecorations.None;
         AddHandler(KeyDownEvent, (_, e) => { if (e.Key == Key.Escape) { e.Handled = true; Close(false); } }, RoutingStrategies.Tunnel);
         CanResize = false; WindowStartupLocation = WindowStartupLocation.CenterOwner;
-        var outer = new StackPanel { Margin = new Thickness(26), Spacing = 20 };
+        Background = Brushes.Transparent;
+        TransparencyLevelHint = [WindowTransparencyLevel.Transparent];
+        var outer = new StackPanel { Margin = new Thickness(24, 20, 24, 22), Spacing = 16 };
         var header = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto") };
-        var heading = new TextBlock { Text = title, FontSize = 21, FontWeight = FontWeight.SemiBold, VerticalAlignment = VerticalAlignment.Center };
+        var heading = new TextBlock { Text = title, FontSize = 18, FontWeight = FontWeight.SemiBold, VerticalAlignment = VerticalAlignment.Center };
         heading.PointerPressed += (_, e) => { if (e.GetCurrentPoint(this).Properties.IsLeftButtonPressed) BeginMoveDrag(e); };
-        var close = new AButton { Content = "×", Padding = new Thickness(10, 4) };
+        var close = new Button
+        {
+            Classes = { "title-icon" },
+            Content = new Avalonia.Controls.Shapes.Path
+            {
+                Data = Avalonia.Media.Geometry.Parse("M1.5,1.5 L8.5,8.5 M8.5,1.5 L1.5,8.5"), Width = 10, Height = 10
+            }
+        };
         ToolTip.SetTip(close, "关闭 · Esc");
         close.Click += (_, _) => Close(false);
         Grid.SetColumn(close, 1); header.Children.Add(heading); header.Children.Add(close);
         outer.Children.Add(header);
+        outer.Children.Add(new Border { Height = 1, Classes = { "dialog-rule" } });
         outer.Children.Add(Fields); outer.Children.Add(_error);
-        Content = new ScrollViewer { Content = outer, MaxHeight = 750 };
+        Content = new Border
+        {
+            Classes = { "dialog-shell" }, BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(12),
+            Child = new ScrollViewer { Content = outer, MaxHeight = 740 }
+        };
     }
     public TextBox Text(string label, string? value = null, string? hint = null, bool multiline = false)
     {
@@ -49,8 +63,10 @@ internal sealed class FormDialog : Window
     public void Actions(Func<Task> save, string label = "保存")
     {
         var buttons = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Spacing = 10 };
-        var cancel = new AButton { Content = "取消" }; cancel.Click += (_, _) => Close(false);
-        var ok = new AButton { Content = label, ButtonType = AtomUI.Desktop.Controls.ButtonType.Primary };
+        var cancel = new Button { Content = "取消", Classes = { "flat" }, HorizontalAlignment = HorizontalAlignment.Right,
+            HorizontalContentAlignment = HorizontalAlignment.Center, Padding = new Thickness(16, 6) };
+        cancel.Click += (_, _) => Close(false);
+        var ok = new Button { Content = label, Classes = { "accent" }, HorizontalAlignment = HorizontalAlignment.Right };
         ok.Click += async (_, _) => { ok.IsEnabled = false; try { await save(); Close(true); } catch(Exception ex) { _error.Text = ex.Message; } finally { ok.IsEnabled = true; } };
         buttons.Children.Add(cancel); buttons.Children.Add(ok); Fields.Children.Add(buttons);
     }

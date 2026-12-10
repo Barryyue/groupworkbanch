@@ -37,6 +37,17 @@ jobs:
           $hostPath = Join-Path $PWD "src/Workbench.SessionHost/bin/Release/net10.0/Workbench.SessionHost$suffix"
           dotnet run --project tests/Workbench.Smoke/Workbench.Smoke.csproj -c Release -- $hostPath
           if ($LASTEXITCODE -ne 0) { throw 'Session smoke tests failed.' }
+      - name: Run Windows desktop acceptance
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: ./scripts/verify-ui.ps1
+      - name: Upload desktop acceptance evidence
+        if: always() && runner.os == 'Windows'
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-ui-acceptance
+          path: artifacts/ui-*/verification/
+          if-no-files-found: ignore
       - name: Publish self-contained application
         shell: pwsh
         run: ./scripts/publish.ps1 -Runtime ${{ runner.os == 'Windows' && 'win-x64' || 'linux-x64' }} -SelfContained

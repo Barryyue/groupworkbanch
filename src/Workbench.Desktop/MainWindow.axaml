@@ -1,97 +1,100 @@
-<Window xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" xmlns:a="clr-namespace:AtomUI.Desktop.Controls;assembly=AtomUI.Desktop.Controls" x:Class="Workbench.Desktop.MainWindow" Title="TermFold" Width="1440" Height="900" MinWidth="1000" MinHeight="650" WindowDecorations="None" ExtendClientAreaToDecorationsHint="True" ExtendClientAreaTitleBarHeightHint="56">
-  <Grid RowDefinitions="56,*,28">
+<Window xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" xmlns:a="clr-namespace:AtomUI.Desktop.Controls;assembly=AtomUI.Desktop.Controls" x:Class="Workbench.Desktop.MainWindow" Title="TermFold" Width="1440" Height="900" MinWidth="1000" MinHeight="650" WindowDecorations="None" ExtendClientAreaToDecorationsHint="True" ExtendClientAreaTitleBarHeightHint="46">
+  <Grid RowDefinitions="46,*,26">
     <Border Classes="pane" BorderThickness="0,0,0,1" PointerPressed="TitleBarPointerPressed">
-      <Grid ColumnDefinitions="260,*,Auto,138" Margin="18,0">
+      <Grid ColumnDefinitions="236,*,Auto,138" Margin="14,0">
         <StackPanel Orientation="Horizontal" Spacing="11" VerticalAlignment="Center">
-          <Image Source="avares://TermFold/Assets/app.png" Width="30" Height="30" Stretch="Uniform"/>
-          <TextBlock Text="TermFold" FontSize="17" FontWeight="SemiBold" VerticalAlignment="Center"/>
+          <Image Source="avares://TermFold/Assets/app.png" Width="24" Height="24" Stretch="Uniform"/>
+          <TextBlock Text="TermFold" FontSize="15" FontWeight="SemiBold" VerticalAlignment="Center"/>
         </StackPanel>
-        <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
-          <TextBlock Name="ProjectTitle" Text="项目工作台" VerticalAlignment="Center" Classes="muted"/>
-          <TextBlock Text="/" Classes="muted" VerticalAlignment="Center"/>
-          <Button Name="SessionTitleButton" Classes="title-action" Content="终端" Click="BeginTitleEditClick" ToolTip.Tip="重命名当前终端 · F2"/>
-          <TextBox Name="SessionTitleEdit" IsVisible="False" MinWidth="180" MaxWidth="320" KeyDown="TitleEditKeyDown" LostFocus="TitleEditLostFocus"/>
+        <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="7" VerticalAlignment="Center">
+          <TextBlock Name="ProjectTitle" Text="项目工作台" VerticalAlignment="Center" Classes="muted" FontSize="12.5"/>
+          <TextBlock Text="/" Classes="muted" VerticalAlignment="Center" FontSize="12.5"/>
+          <Button Name="WorkspaceTitleButton" Classes="title-action" Content="工作区" Click="BeginWorkspaceTitleEditClick" ToolTip.Tip="重命名当前工作区 · F2"/>
+          <TextBox Name="WorkspaceTitleEdit" IsVisible="False" MinWidth="180" MaxWidth="320" KeyDown="WorkspaceTitleEditKeyDown" LostFocus="WorkspaceTitleEditLostFocus"/>
         </StackPanel>
-        <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
-          <a:Button Content="⌕  命令" Click="CommandClick" ToolTip.Tip="Ctrl+Shift+P"/>
-          <a:Button Content="◐" Click="ThemeClick" ToolTip.Tip="切换主题"/>
-          <a:Button Content="设置" Click="SettingsClick"/>
+        <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="2" VerticalAlignment="Center">
+          <Button Classes="title-icon" Click="CommandClick" ToolTip.Tip="命令面板 · Ctrl+Shift+P" AutomationProperties.Name="命令面板"><Path Data="M8.5,2 A6.5,6.5 0 1 1 8.5,15 A6.5,6.5 0 1 1 8.5,2 M13.2,13.2 L18,18"/></Button>
+          <Button Classes="title-icon" Click="ThemeClick" ToolTip.Tip="切换主题" AutomationProperties.Name="切换主题"><Path Data="M10,2 A8,8 0 1 0 10,18 A6,6 0 1 1 10,2"/></Button>
+          <Button Name="SettingsButton" Classes="title-icon" Click="SettingsClick" ToolTip.Tip="设置" AutomationProperties.Name="设置"><Path Data="M2,6.5 H18 M2,13.5 H18 M7,4 A2.5,2.5 0 1 1 7,9 A2.5,2.5 0 1 1 7,4 M13,11 A2.5,2.5 0 1 1 13,16 A2.5,2.5 0 1 1 13,11"/></Button>
         </StackPanel>
-        <StackPanel Grid.Column="3" Orientation="Horizontal" Spacing="2" HorizontalAlignment="Right" VerticalAlignment="Center" Classes="window-controls">
-          <Button Content="—" Click="MinimizeWindowClick" ToolTip.Tip="最小化"/>
-          <Button Name="MaximizeWindowButton" Content="□" Click="ToggleMaximizeWindowClick" ToolTip.Tip="最大化"/>
-          <Button Classes="window-close" Content="×" Click="CloseWindowClick" ToolTip.Tip="关闭窗口"/>
+        <StackPanel Grid.Column="3" Name="WindowControls" Orientation="Horizontal" Spacing="0" HorizontalAlignment="Right" VerticalAlignment="Center" Classes="window-controls">
+          <Button Click="MinimizeWindowClick" ToolTip.Tip="最小化" AutomationProperties.Name="最小化"><Path Data="M1,5.5 H9" Width="10" Height="10"/></Button>
+          <Button Name="MaximizeWindowButton" Click="ToggleMaximizeWindowClick" ToolTip.Tip="最大化" AutomationProperties.Name="最大化或还原"><Path Name="MaximizeWindowIcon" Data="M1.5,1.5 H8.5 V8.5 H1.5 Z" Width="10" Height="10"/></Button>
+          <Button Name="CloseWindowButton" Classes="window-close" Click="CloseWindowClick" ToolTip.Tip="收起到托盘（后台会话继续）" AutomationProperties.Name="收起到托盘"><Path Data="M1.5,1.5 L8.5,8.5 M8.5,1.5 L1.5,8.5" Width="10" Height="10"/></Button>
         </StackPanel>
       </Grid>
     </Border>
-    <Grid Grid.Row="1" ColumnDefinitions="248,1,*,Auto">
-      <Border Background="{DynamicResource Surface}">
-        <Grid RowDefinitions="Auto,Auto,*">
-          <Grid ColumnDefinitions="*,Auto,Auto" Margin="18,20,14,12">
-            <TextBlock Text="工作目录 / FOLDERS" Classes="eyebrow" VerticalAlignment="Center"/>
-            <a:Button Grid.Column="1" Content="↗" Click="RevealClick" ToolTip.Tip="在资源管理器中打开当前工作目录 · Ctrl+Shift+E"/>
-            <a:Button Grid.Column="2" Content="＋" Click="AddProjectClick" ToolTip.Tip="添加项目目录"/>
+    <Grid Grid.Row="1" Name="BodyGrid" ColumnDefinitions="248,6,*,Auto">
+      <Border Name="SidebarPane" Background="{DynamicResource Surface}">
+        <Grid RowDefinitions="Auto,*">
+          <Grid Margin="14,10,8,6">
+            <Grid Name="SidebarHeader" ColumnDefinitions="*,Auto,Auto" Margin="0,0,0,0">
+              <TextBlock Text="工作目录" Classes="eyebrow" VerticalAlignment="Center"/>
+              <Button Grid.Column="1" Classes="title-icon" Click="FilterToggleClick" ToolTip.Tip="筛选项目或会话 · Ctrl+F"><Path Data="M8.5,2 A6.5,6.5 0 1 1 8.5,15 A6.5,6.5 0 1 1 8.5,2 M13.2,13.2 L18,18"/></Button>
+              <Button Grid.Column="2" Classes="title-icon" Click="AddProjectClick" ToolTip.Tip="添加项目目录 · Ctrl+O" AutomationProperties.Name="添加项目目录"><Path Data="M2,3.5 H10 L12,6 H17 V16 H2 Z M9.5,8.5 V13.5 M7,11 H12"/></Button>
+            </Grid>
+            <Grid Name="SidebarSearch" ColumnDefinitions="*,Auto" IsVisible="False">
+              <TextBox Name="ProjectFilter" Classes="project-filter" PlaceholderText="筛选项目或会话… Enter/Esc 完成" TextChanged="FilterChanged" KeyDown="FilterKeyDown"/>
+              <Button Grid.Column="1" Classes="status-icon" Click="CloseFilterClick" ToolTip.Tip="关闭搜索 · Esc"><Path Data="M1.5,1.5 L8.5,8.5 M8.5,1.5 L1.5,8.5" Width="10" Height="10"/></Button>
+            </Grid>
           </Grid>
-          <TextBox Grid.Row="1" Name="ProjectFilter" PlaceholderText="筛选项目或会话…" Margin="14,0,14,12" TextChanged="FilterChanged"/>
-          <Grid Grid.Row="2">
-            <ScrollViewer HorizontalScrollBarVisibility="Disabled"><StackPanel Name="ProjectList" Spacing="3" Margin="8,0,8,12"/></ScrollViewer>
+          <Grid Grid.Row="1">
+            <ScrollViewer HorizontalScrollBarVisibility="Disabled"><StackPanel Name="ProjectList" Spacing="2" Margin="6,0,6,10"/></ScrollViewer>
             <StackPanel Name="ProjectEmptyState" IsVisible="False" HorizontalAlignment="Center" VerticalAlignment="Center" Margin="14" Spacing="8">
               <TextBlock Name="ProjectEmptyText" Classes="muted" TextAlignment="Center" TextWrapping="Wrap"/>
-              <a:Button Name="ClearProjectFilterButton" Content="清除筛选" IsVisible="False" Click="ClearProjectFilterClick"/>
-              <a:Button Name="AddFirstProjectButton" Content="添加项目" IsVisible="False" Click="AddProjectClick"/>
+              <Button Name="ClearProjectFilterButton" Content="清除筛选" Classes="flat" IsVisible="False" Click="ClearProjectFilterClick"/>
+              <Button Name="AddFirstProjectButton" Content="添加项目" Classes="accent" IsVisible="False" Click="AddProjectClick"/>
             </StackPanel>
           </Grid>
         </Grid>
       </Border>
-      <Border Grid.Column="1" Background="{DynamicResource Line}"/>
-      <Grid Grid.Column="2" RowDefinitions="44,*,Auto">
-        <Border BorderBrush="{DynamicResource Line}" BorderThickness="0,0,0,1">
-          <Grid ColumnDefinitions="*,Auto">
-            <ScrollViewer HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled"><StackPanel Name="SessionTabs" Orientation="Horizontal"/></ScrollViewer>
-            <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="4" Margin="7,4">
-              <a:Button Content="＋ 工作区" Click="NewSessionClick" ToolTip.Tip="新建工作区（默认一个终端）· Ctrl+Shift+T"/>
-            </StackPanel>
-          </Grid>
-        </Border>
-        <Grid Grid.Row="1">
-          <Grid Name="TerminalArea" ColumnDefinitions="*" RowDefinitions="*"/>
+      <Grid Grid.Column="1" Name="SidebarSplitter" Background="Transparent" Cursor="SizeWestEast" PointerPressed="SidebarSplitterPressed" PointerMoved="SidebarSplitterMoved" PointerReleased="SidebarSplitterReleased"><Border Name="SidebarDivider" Width="1" Background="{DynamicResource Line}" HorizontalAlignment="Center"/></Grid>
+      <Grid Grid.Column="2" RowDefinitions="*,Auto">
+        <Grid>
+          <Grid Name="TerminalArea" Background="{DynamicResource Canvas}" ColumnDefinitions="*" RowDefinitions="*"/>
           <StackPanel Name="Welcome" HorizontalAlignment="Center" VerticalAlignment="Center" MaxWidth="520" Spacing="20" Margin="36">
             <Image Source="avares://TermFold/Assets/app.png" Width="88" Height="88" HorizontalAlignment="Left"/>
             <TextBlock Text="新建工作区" FontSize="29" FontWeight="SemiBold"/>
-            <TextBlock Text="选择工作目录，新建一个终端；需要并行运行时，在当前工作区分屏。" Classes="muted" FontSize="14" TextWrapping="Wrap" LineHeight="24"/>
-            <StackPanel Orientation="Horizontal" Spacing="12"><a:Button Content="＋ 新建工作区" ButtonType="Primary" Click="NewSessionClick"/><a:Button Content="添加项目" Click="AddProjectClick"/></StackPanel>
+            <TextBlock Text="在左侧目录右键新建工作区；需要并行运行时，在当前工作区新建终端或分屏。" Classes="muted" FontSize="14" TextWrapping="Wrap" LineHeight="24"/>
+            <StackPanel Orientation="Horizontal" Spacing="10"><Button Content="＋ 新建工作区" Classes="accent" Click="NewWorkspaceClick"/><Button Content="添加项目" Classes="flat" Click="AddProjectClick"/></StackPanel>
             <Border BorderBrush="{DynamicResource Line}" BorderThickness="0,1,0,0" Padding="0,18,0,0" Margin="0,12,0,0">
-              <TextBlock Text="Ctrl+Shift+T 新终端 · Alt+Shift++ / - 分屏 · Ctrl+Shift+P 命令面板" Classes="muted" FontSize="12"/>
+              <TextBlock Text="Ctrl+Shift+T 当前工作区新终端 · Ctrl+Shift+N 新工作区 · Alt+Shift++ / - 分屏 · Ctrl+Shift+P 命令面板" Classes="muted" FontSize="12" TextWrapping="Wrap"/>
             </Border>
           </StackPanel>
         </Grid>
-        <Border Grid.Row="2" Name="NoticeBorder" IsVisible="False" Background="{DynamicResource Raised}" BorderBrush="{DynamicResource Line}" BorderThickness="0,1,0,0" Padding="14,10">
-          <Grid ColumnDefinitions="*,Auto"><TextBlock Name="NoticeText" TextWrapping="Wrap" VerticalAlignment="Center"/><a:Button Grid.Column="1" Content="×" Click="DismissClick"/></Grid>
+        <Border Grid.Row="1" Name="NoticeBorder" IsVisible="False" Background="{DynamicResource Raised}" BorderBrush="{DynamicResource Line}" BorderThickness="0,1,0,0" Padding="14,10">
+          <Grid ColumnDefinitions="*,Auto,Auto">
+            <TextBlock Name="NoticeText" TextWrapping="Wrap" VerticalAlignment="Center" FontSize="12"/>
+            <Button Grid.Column="1" Name="NoticeActionButton" Classes="flat" IsVisible="False" Margin="12,0,8,0" Padding="12,3" FontSize="12" HorizontalAlignment="Right" HorizontalContentAlignment="Center"/>
+            <Button Grid.Column="2" Classes="status-icon" Click="DismissClick" ToolTip.Tip="关闭提示"><Path Data="M1.5,1.5 L8.5,8.5 M8.5,1.5 L1.5,8.5" Width="9" Height="9"/></Button>
+          </Grid>
         </Border>
       </Grid>
       <Border Grid.Column="3" Name="Inspector" Width="300" IsVisible="False" Classes="pane" BorderThickness="1,0,0,0">
         <ScrollViewer><StackPanel Margin="20" Spacing="15">
-          <Grid ColumnDefinitions="*,Auto"><TextBlock Text="会话详情" FontSize="15" FontWeight="SemiBold" VerticalAlignment="Center"/><a:Button Grid.Column="1" Content="×" Click="InspectorClick"/></Grid>
-          <TextBlock Text="环境与进程" Classes="eyebrow" Margin="0,8,0,0"/>
-          <TextBlock Name="SessionDetails" Text="选择一个会话" TextWrapping="Wrap" LineHeight="24" Classes="muted"/>
-          <a:Button Content="检查启动环境" Click="DiagnoseClick"/>
-          <TextBlock Name="DiagnosticText" TextWrapping="Wrap" LineHeight="23" FontSize="12"/>
-          <Border Height="1" Background="{DynamicResource Line}" Margin="0,8"/>
+          <Grid ColumnDefinitions="*,Auto"><TextBlock Text="会话详情" FontSize="14" FontWeight="SemiBold" VerticalAlignment="Center"/><Button Grid.Column="1" Classes="title-icon" Click="InspectorClick" ToolTip.Tip="关闭详情"><Path Data="M1.5,1.5 L8.5,8.5 M8.5,1.5 L1.5,8.5" Width="10" Height="10"/></Button></Grid>
+          <TextBlock Text="环境与进程" Classes="eyebrow" Margin="0,6,0,0"/>
+          <TextBlock Name="SessionDetails" Text="选择一个会话" TextWrapping="Wrap" LineHeight="23" Classes="muted" FontSize="12"/>
+          <Button Content="检查启动环境" Classes="flat" Click="DiagnoseClick"/>
+          <TextBlock Name="DiagnosticText" TextWrapping="Wrap" LineHeight="22" FontSize="12"/>
+          <Border Height="1" Background="{DynamicResource Line}" Margin="0,6"/>
           <TextBlock Text="GIT 工作区" Classes="eyebrow"/>
-          <a:Button Content="刷新 Git 状态" Click="GitClick"/>
+          <Button Content="刷新 Git 状态" Classes="flat" Click="GitClick"/>
           <TextBlock Name="GitText" TextWrapping="Wrap" Classes="muted" LineHeight="22" FontSize="12"/>
-          <a:Button Content="打开项目目录" Click="RevealClick"/>
-          <a:Button Content="项目设置" Click="ProjectSettingsClick"/>
+          <Button Content="打开项目目录" Classes="flat" Click="RevealClick"/>
+          <Button Content="项目设置" Classes="flat" Click="ProjectSettingsClick"/>
         </StackPanel></ScrollViewer>
       </Border>
     </Grid>
     <Border Grid.Row="2" Background="{DynamicResource Surface}" BorderBrush="{DynamicResource Line}" BorderThickness="0,1,0,0" Padding="12,0">
-      <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="10">
-        <Button Name="GitStatusButton" Classes="status-button" Padding="5,0" Height="27" MaxWidth="270" VerticalAlignment="Center" Click="GitStatusClick" ToolTip.Tip="Git 分支和工作区状态">
+      <Grid ColumnDefinitions="Auto,Auto,*,Auto,Auto" ColumnSpacing="8">
+        <Button Name="SidebarToggleButton" Classes="status-icon" Click="ToggleSidebarClick" ToolTip.Tip="收起 / 展开左侧面板 · Ctrl+B" AutomationProperties.Name="切换左侧面板"><Path Data="M2,3 H17 V16 H2 Z M7,3 V16"/></Button>
+        <Button Grid.Column="1" Name="GitStatusButton" Classes="status-button" Padding="5,0" Height="25" MaxWidth="270" VerticalAlignment="Center" Click="GitStatusClick" ToolTip.Tip="Git 分支和工作区状态" AutomationProperties.Name="Git 状态">
           <TextBlock Name="GitStatusLabel" Text="⑂ 正在读取 Git…" TextTrimming="CharacterEllipsis" FontSize="11"/>
         </Button>
-        <TextBlock Grid.Column="1" Name="StatusText" Text="正在连接本地会话后台…" VerticalAlignment="Center" FontSize="11" Classes="muted" TextTrimming="CharacterEllipsis"/>
-        <TextBlock Grid.Column="2" Name="HostStatus" Text="● LOCAL HOST · 正在连接" VerticalAlignment="Center" FontSize="10" Classes="muted"/>
+        <TextBlock Grid.Column="2" Name="StatusText" Text="正在连接本地会话后台…" VerticalAlignment="Center" FontSize="11" Classes="muted" TextTrimming="CharacterEllipsis"/>
+        <Button Grid.Column="3" Name="InspectorToggleButton" Classes="status-icon" Click="InspectorClick" ToolTip.Tip="切换会话详情面板 · Ctrl+Shift+I" AutomationProperties.Name="切换详情面板"><Path Data="M3,3 H17 V17 H3 Z M3,7 H17 M11,7 V17"/></Button>
+        <TextBlock Grid.Column="4" Name="HostStatus" Text="● LOCAL HOST · 正在连接" VerticalAlignment="Center" FontSize="10" Classes="muted"/>
       </Grid>
     </Border>
   </Grid>

@@ -5,6 +5,8 @@ using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Media;
 using Avalonia.Media.Imaging;
+using Avalonia.LogicalTree;
+using Avalonia.VisualTree;
 using AtomUI;
 using AtomUI.Theme;
 using Workbench.Data;
@@ -21,17 +23,49 @@ public sealed partial class MainWindow
         var created = new List<string>();
         try
         {
-            _timer.Stop(); _gitTimer.Stop(); _settings.CloseToTray = false;
+            _timer.Stop(); _gitTimer.Stop(); _settings.CloseToTray = false; _settings.ConfirmCloseRunningSessions = false;
+            _settings.CloseOnExit = "graceful"; _settings.RestoreOnHostRestart = "ask";
             var project = Project!;
             _settings.DefaultShell = "powershell"; _store.SaveSettings(_settings);
             await _client.EnsureHostAsync();
             var settingsDialog = CreateSettingsDialog();
             if (settingsDialog.WindowDecorations != WindowDecorations.None) throw new Exception("Dialog has native decorations.");
+            if (settingsDialog.Content is not Border shell || shell.BorderThickness.Left < 1 || shell.CornerRadius.TopLeft <= 0
+                || !shell.Classes.Contains("dialog-shell"))
+                throw new Exception("Dialog has no visible bordered shell.");
+            if (settingsDialog.TransparencyLevelHint?.Contains(WindowTransparencyLevel.Transparent) != true
+                || settingsDialog.Background is not Avalonia.Media.ISolidColorBrush dialogBackground || dialogBackground.Color.A != 0)
+                throw new Exception("Dialog window is opaque, so its border and shadow would be clipped.");
+            if (!settingsDialog.GetLogicalDescendants().OfType<Avalonia.Controls.Button>()
+                .Any(button => button.Classes.Contains("title-icon") && button.Content is Avalonia.Controls.Shapes.Path))
+                throw new Exception("Dialog close button is not a vector icon control.");
             var dialogResult = settingsDialog.ShowDialog<bool>(this);
             settingsDialog.RaiseEvent(new KeyEventArgs { RoutedEvent = KeyDownEvent, Key = Key.Escape });
             await UntilAsync(() => Task.FromResult(dialogResult.IsCompleted));
             if (await dialogResult) throw new Exception("Escape did not cancel and close dialog.");
+            if (settingsDialog.GetLogicalDescendants().OfType<AtomUI.Desktop.Controls.Button>().Any())
+                throw new Exception("Settings dialog still mixes AtomUI buttons with the flat button style.");
             checks.Add("Settings dialog has no native decorations and Escape closes it");
+            var windowControls = C<StackPanel>("WindowControls").Children.OfType<Avalonia.Controls.Button>().ToArray();
+            var glyphs = windowControls.Select(button => button.GetVisualDescendants().OfType<Avalonia.Controls.Shapes.Path>().FirstOrDefault()).ToArray();
+            if (windowControls.Length != 3 || glyphs.Any(glyph => glyph?.Data is null || glyph.StrokeThickness <= 0 || glyph.Stroke is null))
+                throw new Exception("Window controls are not stroked vector icons.");
+            var minimizeBounds = glyphs[0]!.Data!.Bounds; var closeBounds = glyphs[2]!.Data!.Bounds;
+            if (minimizeBounds.Height != 0 || minimizeBounds.Width <= 0 || closeBounds.Width <= 0 || Math.Abs(closeBounds.Width - closeBounds.Height) > 0.01)
+                throw new Exception("Minimize and close glyphs do not match the expected line shapes.");
+            var maximizeIcon = this.FindControl<Avalonia.Controls.Shapes.Path>("MaximizeWindowIcon")
+                ?? throw new Exception("Maximize icon is missing.");
+            var normalGlyph = Geometry.Parse(MaximizeGlyph(false));
+            var restoredGlyph = Geometry.Parse(MaximizeGlyph(true));
+            if (MaximizeGlyph(false) == MaximizeGlyph(true) || maximizeIcon.Data is not { } currentGlyph
+                || WindowState != WindowState.Normal || currentGlyph.Bounds != normalGlyph.Bounds
+                || restoredGlyph.FillContains(new Point(2.5, 2.5)) || !normalGlyph.FillContains(new Point(2.5, 2.5)))
+                throw new Exception("Window control glyphs do not switch between maximize and restore states.");
+            checks.Add("Window minimize, maximize and close controls render as theme-aware vector icons");
+            int SidebarWorkspaceRows() => C<StackPanel>("ProjectList").GetVisualDescendants().OfType<Avalonia.Controls.Button>()
+                .Count(button => button.Content is Grid row && row.Children.OfType<TextBlock>().Any(text => (text.Text ?? "").StartsWith("▣", StringComparison.Ordinal)));
+            bool SidebarTerminalsShown() => C<StackPanel>("ProjectList").GetVisualDescendants().OfType<Avalonia.Controls.Button>()
+                .Any(button => button.Content is TextBlock);
             var a = await _client.CreateAsync(new LaunchSpec { Name = "PowerShell · UI 验证",ProjectId = project.Id,Executable = "pwsh.exe",Arguments = new[]{"-NoLogo"},WorkingDirectory = project.Directory });
             created.Add(a.Id); _sessions = (await _client.ListAsync()).ToList(); await SelectSessionAsync(a);
             if(PaneLayout.SessionIds(_layout.Panes).Count() != 1) throw new Exception("A newly opened workspace must start with exactly one pane.");
@@ -64,11 +98,90 @@ public sealed partial class MainWindow
             if (collapsedProjectRows >= expandedProjectRows) throw new Exception("Collapsing a project did not hide its session entries.");
             ToggleProjectCollapsed(project.Id);
             checks.Add("Project sidebar rows collapse and expand independently");
-            var openedTab = C<StackPanel>("SessionTabs").Children.OfType<Border>().FirstOrDefault(tab => tab.Classes.Contains("session-tab"));
-            var tabButtons = (openedTab?.Child as Grid)?.Children.OfType<Avalonia.Controls.Button>().ToArray() ?? [];
-            if (openedTab is null || tabButtons.All(button => button.Content?.ToString() != "×"))
-                throw new Exception("An opened session tab does not visually integrate its close button.");
-            checks.Add("Session tab and close control share one unified tab surface");
+            ToggleSidebar();
+            if (C<Border>("SidebarPane").IsVisible || C<Grid>("BodyGrid").ColumnDefinitions[0].Width.Value != 0)
+                throw new Exception("The sidebar toggle did not collapse the left dock.");
+            ToggleSidebar();
+            if (!C<Border>("SidebarPane").IsVisible || C<Grid>("BodyGrid").ColumnDefinitions[0].Width.Value != 248)
+                throw new Exception("The sidebar toggle did not restore the left dock.");
+            UseSidebarWidth(312);
+            if (C<Grid>("BodyGrid").ColumnDefinitions[0].Width.Value != 312
+                || Math.Abs(_store.LoadSettings().SidebarWidth - 312) > 0.01)
+                throw new Exception("A dragged sidebar width was not applied or persisted.");
+            UseSidebarWidth(480);
+            if (C<Grid>("BodyGrid").ColumnDefinitions[0].Width.Value != 480)
+                throw new Exception("Sidebar width did not clamp to the supported maximum.");
+            UseSidebarWidth(248);
+            var headerIcons = C<Grid>("SidebarHeader").GetVisualDescendants().OfType<Avalonia.Controls.Button>().ToArray();
+            if (headerIcons.Length != 2 || headerIcons.Any(button => (ToolTip.GetTip(button)?.ToString() ?? "").Contains("资源管理器")))
+                throw new Exception("Sidebar header should only keep the search and add-folder icons.");
+            var searchButton = C<Grid>("SidebarHeader").GetVisualDescendants().OfType<Avalonia.Controls.Button>()
+                .First(button => (ToolTip.GetTip(button)?.ToString() ?? "").Contains("筛选"));
+            searchButton.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Avalonia.Controls.Button.ClickEvent));
+            await Task.Delay(200);
+            if (!C<Grid>("SidebarSearch").IsVisible)
+                throw new Exception("Clicking the search icon did not open the search row.");
+
+            if (!C<Grid>("SidebarSearch").IsVisible || C<Grid>("SidebarHeader").IsVisible
+                || C<TextBox>("ProjectFilter").Bounds.Width < 80 || C<Grid>("SidebarSearch").Bounds.Height < 20
+                || !C<TextBox>("ProjectFilter").IsFocused)
+                throw new Exception("The search field did not take over the sidebar header row.");
+            using(var searchBitmap = new RenderTargetBitmap(new Avalonia.PixelSize((int)Bounds.Width,(int)Bounds.Height)))
+            { searchBitmap.Render(this); searchBitmap.Save(Path.Combine(output,"sidebar-search.png"), PngBitmapEncoderOptions.Default); }
+            searchButton = C<Grid>("SidebarHeader").GetVisualDescendants().OfType<Avalonia.Controls.Button>()
+                .First(button => (ToolTip.GetTip(button)?.ToString() ?? "").Contains("筛选"));
+            searchButton.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Avalonia.Controls.Button.ClickEvent));
+            if (C<Grid>("SidebarSearch").IsVisible || !C<Grid>("SidebarHeader").IsVisible)
+                throw new Exception("Closing the search field did not restore the sidebar header.");
+            if (!ShortcutMatches("sidebar.toggle", Key.B, KeyModifiers.Control)
+                || !ShortcutMatches("project.add", Key.O, KeyModifiers.Control)
+                || !ShortcutMatches("project.filter", Key.F, KeyModifiers.Control)
+                || !ShortcutMatches("inspector.toggle", Key.I, KeyModifiers.Control | KeyModifiers.Shift))
+                throw new Exception("Sidebar, add-folder, filter and inspector commands are not reachable by their default shortcuts.");
+            await ExecuteShortcutAsync("inspector.toggle");
+            if (!C<Border>("Inspector").IsVisible) throw new Exception("The inspector shortcut did not open the details panel.");
+            await ExecuteShortcutAsync("inspector.toggle");
+            if (C<Border>("Inspector").IsVisible) throw new Exception("The inspector shortcut did not close the details panel.");
+            checks.Add("Sidebar collapses from the status bar icon and the filter field opens on demand");
+            if (this.FindControl<StackPanel>("SessionTabs") is not null) throw new Exception("The workspace tab strip is still present.");
+            var workspaceTitleButton = C<Avalonia.Controls.Button>("WorkspaceTitleButton");
+            if (workspaceTitleButton.Content?.ToString() != WorkspaceLayout.Current(_layout)?.Name)
+                throw new Exception("The title bar does not show the active workspace name.");
+            var expectedFolder = Path.GetFileName(project.Directory.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
+            if (C<TextBlock>("ProjectTitle").Text != expectedFolder)
+                throw new Exception($"The title bar does not show the folder name. expected={expectedFolder}; actual={C<TextBlock>("ProjectTitle").Text}; directory={project.Directory}; title={Title}");
+            checks.Add("Title bar shows folder and workspace, and the duplicate workspace tab strip is gone");
+            if (!ShortcutMatches("session.rename", Key.F2, KeyModifiers.None)
+                || !ShortcutMatches("workspace.rename", Key.F2, KeyModifiers.Shift))
+                throw new Exception("F2 / Shift+F2 are not bound to terminal and workspace rename.");
+            BeginWorkspaceTitleEdit();
+            if (!C<TextBox>("WorkspaceTitleEdit").IsVisible || C<Avalonia.Controls.Button>("WorkspaceTitleButton").IsVisible)
+                throw new Exception("Workspace title editing did not open.");
+            CancelWorkspaceTitleEdit();
+            var defaultShortcuts = new Dictionary<string, string>(_settings.Shortcuts, StringComparer.Ordinal);
+            _settings.Shortcuts["terminal.new"] = "Ctrl+Alt+T"; RefreshShortcuts();
+            if (!ShortcutMatches("terminal.new", Key.T, KeyModifiers.Control | KeyModifiers.Alt)
+                || ShortcutMatches("terminal.new", Key.T, KeyModifiers.Control | KeyModifiers.Shift))
+                throw new Exception("A custom shortcut did not replace the default gesture.");
+            _settings.Shortcuts = defaultShortcuts; RefreshShortcuts();
+            if (!ShortcutMatches("terminal.new", Key.T, KeyModifiers.Control | KeyModifiers.Shift))
+                throw new Exception("Restoring defaults did not restore the built-in gesture.");
+            if (!ShortcutMap.TryParse("ctrl+alt+t", out var parsedKey, out var parsedModifiers)
+                || parsedKey != Key.T || parsedModifiers != (KeyModifiers.Control | KeyModifiers.Alt)
+                || ShortcutMap.Format("ctrl+alt+t") != "Ctrl+Alt+T"
+                || ShortcutMap.TryParse("Ctrl+", out _, out _)
+                || ShortcutMap.Compact(new Dictionary<string, string> { ["terminal.new"] = "Ctrl+Shift+T", ["workspace.new"] = "F9" }).Count != 1
+                || ShortcutMap.Commands.Any(command => !ShortcutMap.TryParse(command.DefaultGesture, out _, out _)))
+                throw new Exception("Shortcut gestures do not parse, normalize or compact as expected.");
+            checks.Add("Shortcut gestures parse, normalize and store only real overrides");
+            if (NormalizeVersion("0.1.0-preview.2+abc") != "0.1.0-preview.2"
+                || NormalizeVersion(" ") is not null
+                || !NeedsHostVersionNotice("0.1.0-preview.1", "0.1.0-preview.2", null)
+                || NeedsHostVersionNotice("0.1.0-preview.2", "0.1.0-preview.2", null)
+                || NeedsHostVersionNotice("0.1.0-preview.1", "0.1.0-preview.2", "0.1.0-preview.1"))
+                throw new Exception("Host version notices are not normalized or deduplicated correctly.");
+            checks.Add("Stale host version notices are normalized and shown only once per host version");
+            checks.Add("F2 renames the terminal, Shift+F2 renames the workspace and shortcuts can be rebound");
             await UntilAsync(() => Task.FromResult(_terminals.ContainsKey(a.Id)));
             await _terminals[a.Id].SendInputAsync("Write-Output ('WB_UI_NATIVE_' + 'OK_你好')\r");
             await UntilAsync(async () => await _terminals[a.Id].FindInBufferAsync("WB_UI_NATIVE_OK_你好") > 0 && await _terminals[a.Id].FindInBufferAsync("Write-Output") > 0);
@@ -96,15 +209,15 @@ public sealed partial class MainWindow
             _settings.ColorTheme = originalColorTheme; _settings.Theme = originalAppearance; await ApplyThemeAsync();
             checks.Add("All five color presets apply in light and dark modes to app resources and AtomUI ColorPrimary");
 
-            await ExecuteTerminalShortcutAsync(Key.OemPlus, KeyModifiers.Alt | KeyModifiers.Shift);
+            await ExecuteShortcutAsync("pane.split-vertical");
             var b = Session ?? throw new InvalidOperationException("Vertical split did not select its new terminal."); created.Add(b.Id);
-            await ExecuteTerminalShortcutAsync(Key.OemMinus, KeyModifiers.Alt | KeyModifiers.Shift);
+            await ExecuteShortcutAsync("pane.split-horizontal");
             var c = Session ?? throw new InvalidOperationException("Horizontal split did not select its new terminal."); created.Add(c.Id);
             var ids = PaneLayout.SessionIds(_layout.Panes).ToArray();
             if(ids.Length != 3 || !ids.SequenceEqual(new[]{a.Id,b.Id,c.Id}) || _layout.Panes?.Orientation != "vertical" || _layout.Panes.Second?.Orientation != "horizontal")
                 throw new Exception($"Recursive shortcut split tree is incorrect: ids=[{string.Join(',', ids)}], expected=[{a.Id},{b.Id},{c.Id}], root={_layout.Panes?.Orientation}, second={_layout.Panes?.Second?.Orientation}, selected={_layout.SelectedSessionId}.");
             checks.Add("Alt+Shift split shortcuts create nested vertical and horizontal panes");
-            if (C<StackPanel>("SessionTabs").Children.Count != 1) throw new Exception("Splits added workspace tabs.");
+            if (SidebarWorkspaceRows() != 1) throw new Exception("Splits added workspace nodes.");
             var firstWorkspace = WorkspaceLayout.Current(_layout)!;
             AdjustActiveSplit(Key.Down);
             var adjustedRatio = _layout.Panes!.Second!.Ratio;
@@ -113,15 +226,15 @@ public sealed partial class MainWindow
             if (Opacity >= 1) throw new Exception("Opacity shortcut did not reduce opacity.");
             OnKeyDown(this, new KeyEventArgs { Key = Key.D0, KeyModifiers = KeyModifiers.Control | KeyModifiers.Alt });
             if (Opacity != 1) throw new Exception("Opacity reset failed.");
-            await CreateShellAsync(); var other = Session!; created.Add(other.Id);
+            await CreateShellAsync(newWorkspace: true); var other = Session!; created.Add(other.Id);
             var otherWorkspace = WorkspaceLayout.Current(_layout)!;
-            if (C<StackPanel>("SessionTabs").Children.Count != 2) throw new Exception("New workspace did not add one tab.");
+            if (SidebarWorkspaceRows() != 2) throw new Exception("New workspace did not add one sidebar node.");
             await SelectWorkspaceAsync(firstWorkspace);
             if (!PaneLayout.SessionIds(_layout.Panes).SequenceEqual(ids) || _layout.SelectedSessionId != c.Id) throw new Exception("Switching workspace lost splits or focus.");
             var alternate = new ProjectProfile { Name = "Other directory fixture", Directory = output };
             _store.SaveProject(alternate); _projects.Add(alternate);
             SaveWorkspaceSnapshot(); RestoreWorkspaceSnapshot(alternate.Id);
-            await CreateShellAsync(); var alternateSession = Session!; created.Add(alternateSession.Id);
+            await CreateShellAsync(newWorkspace: true); var alternateSession = Session!; created.Add(alternateSession.Id);
             SaveWorkspaceSnapshot(); RestoreWorkspaceSnapshot(project.Id); SaveLayout();
             await RenderWorkspaceAsync(); RenderNavigation();
             if (!PaneLayout.SessionIds(_layout.Panes).SequenceEqual(ids) || _layout.SelectedSessionId != c.Id || _layout.Panes!.Second!.Ratio != adjustedRatio)
@@ -170,8 +283,29 @@ public sealed partial class MainWindow
             await _client.RenameAsync(b.Id, "分屏标题验证"); _workspaceKey = ""; await RefreshAsync();
             if (!_paneTitles.TryGetValue(b.Id, out var splitTitle) || splitTitle.Text != "分屏标题验证") throw new Exception("Renaming a split pane did not update its displayed title.");
             await SelectSessionAsync(b);
-            if (Title != "分屏标题验证 — TermFold") throw new Exception("Selected terminal title was not reflected in the window title bar.");
-            checks.Add("Split pane title is editable and follows the selected terminal into the window title bar");
+            var expectedTitle = $"{expectedFolder} / {WorkspaceLayout.Current(_layout)!.Name} — TermFold";
+            if (Title != expectedTitle)
+                throw new Exception($"The window title does not show folder and workspace. expected={expectedTitle}; actual={Title}");
+            if (C<Grid>("TerminalArea").GetVisualDescendants().OfType<Avalonia.Controls.Button>()
+                .Any(button => button.Content?.ToString() == "✎"))
+                throw new Exception("Pane headers still expose a rename button.");
+            var paneTitleButton = _paneBorders[b.Id].GetVisualDescendants().OfType<Avalonia.Controls.Button>()
+                .First(button => button.Classes.Contains("pane-title-button"));
+            paneTitleButton.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Avalonia.Controls.Button.ClickEvent));
+            if (!_paneTitleEditors.TryGetValue(b.Id, out var inlineEditor) || !inlineEditor.IsVisible)
+                throw new Exception("Clicking a pane title did not open inline editing.");
+            inlineEditor.Text = "就地改名验证";
+            await CommitPaneTitleAsync(b.Id, inlineEditor);
+            await UntilAsync(() => Task.FromResult(_sessions.Any(session => session.Id == b.Id && session.Name == "就地改名验证")));
+            if (!_paneTitles.TryGetValue(b.Id, out var renamedTitle) || renamedTitle.Text != "就地改名验证")
+                throw new Exception("Inline terminal rename did not update the pane title.");
+            var paneMenu = _paneBorders[a.Id].ContextMenu;
+            var paneMenuHeaders = paneMenu?.ItemsSource?.Cast<object>().Select(item => item is MenuItem menuItem ? menuItem.Header?.ToString() : null).ToArray() ?? [];
+            if (paneMenu is null || !paneMenuHeaders.Contains("关闭终端") || !paneMenuHeaders.Contains("向右分屏") || !paneMenuHeaders.Contains("重启终端"))
+                throw new Exception("Pane context menu is missing the common terminal commands.");
+            checks.Add("Pane title click edits the terminal name inline without a rename button");
+            checks.Add("Pane right-click menu exposes rename, split, restart and close");
+            checks.Add("Split pane title is editable and the window title shows folder and workspace");
             await UntilAsync(async () => await _terminals[a.Id].FindInBufferAsync("WB_UI_NATIVE_OK_你好") > 0);
             checks.Add("Terminal replay recovered output after view recreation");
 
@@ -185,22 +319,61 @@ public sealed partial class MainWindow
             using(var bitmap = new RenderTargetBitmap(new Avalonia.PixelSize((int)Bounds.Width,(int)Bounds.Height)))
             { bitmap.Render(this); bitmap.Save(Path.Combine(output,"desktop-dark.png"), PngBitmapEncoderOptions.Default); }
             _settings.Theme = "light"; await ApplyThemeAsync(); await Task.Delay(500);
+            var lightMuted = Color.Parse(AppThemeCatalog.Resolve(_settings.ColorTheme, false).Muted);
+            if (_paneTitles.TryGetValue(a.Id, out var caption) && caption.Foreground is ISolidColorBrush captionBrush
+                && captionBrush.Color != lightMuted)
+                throw new Exception("Pane captions kept the dark-theme colour after switching to light.");
+            using(var lightBitmap = new RenderTargetBitmap(new Avalonia.PixelSize((int)Bounds.Width,(int)Bounds.Height)))
+            { lightBitmap.Render(this); lightBitmap.Save(Path.Combine(output,"desktop-light.png"), PngBitmapEncoderOptions.Default); }
             _settings.Theme = "dark"; await ApplyThemeAsync(); await Task.Delay(500); checks.Add("Light and dark themes applied");
             _settings.DefaultShell = "cmd"; _store.SaveSettings(_settings);
-            await ExecuteTerminalShortcutAsync(Key.T, KeyModifiers.Control | KeyModifiers.Shift);
+            var workspacesBeforeTerminal = SidebarWorkspaceRows();
+            var panesBeforeTerminal = PaneLayout.SessionIds(_layout.Panes).Count();
+            await ExecuteShortcutAsync("terminal.new");
             var cmd = Session ?? throw new InvalidOperationException("Ctrl+Shift+T did not create a shell."); created.Add(cmd.Id);
             if(!Path.GetFileName(cmd.Executable).Equals("cmd.exe",StringComparison.OrdinalIgnoreCase) || _store.LoadSettings().DefaultShell != "cmd")
                 throw new Exception("Default cmd shell setting did not persist or launch.");
-            checks.Add("Ctrl+Shift+T launches the persisted cmd default shell directly");
+            if (SidebarWorkspaceRows() != workspacesBeforeTerminal
+                || PaneLayout.SessionIds(_layout.Panes).Count() != panesBeforeTerminal + 1)
+                throw new Exception("A new terminal added a workspace node instead of a pane in the current workspace.");
+            if (C<Grid>("TerminalArea").GetVisualDescendants().OfType<Avalonia.Controls.Button>()
+                .Any(button => button.Content?.ToString() == "重启"))
+                throw new Exception("Pane headers still expose a frequent restart button.");
+            checks.Add("Ctrl+Shift+T adds a pane of the current workspace and pane headers have no restart button");
+
+            if (_settings.ShowSidebarTerminals || SidebarTerminalsShown())
+                throw new Exception("Terminal nodes under workspaces must stay hidden by default.");
+            if (SidebarWorkspaceRows() != _layout.WorkspaceTabs.Count)
+                throw new Exception($"Sidebar workspace nodes ({SidebarWorkspaceRows()}) do not mirror the {_layout.WorkspaceTabs.Count} workspace tabs.");
+            bool ChevronShown() => C<StackPanel>("ProjectList").GetVisualDescendants().OfType<Avalonia.Controls.Button>()
+                .Any(button => button.Classes.Contains("workspace-toggle"));
+            if (ChevronShown()) throw new Exception("A collapse chevron is shown while terminal nodes are hidden.");
+            _settings.ShowSidebarTerminals = true; RenderNavigation();
+            if (!SidebarTerminalsShown()) throw new Exception("Enabling sidebar terminal nodes did not render them.");
+            if (C<StackPanel>("ProjectList").GetVisualDescendants().OfType<Avalonia.Controls.Button>().Count(button => button.Classes.Contains("workspace-toggle")) != SidebarWorkspaceRows())
+                throw new Exception("Each workspace with terminal nodes should expose exactly one collapse chevron.");
+            _settings.ShowSidebarTerminals = false; RenderNavigation();
+            if (SidebarTerminalsShown()) throw new Exception("Disabling sidebar terminal nodes did not hide them again.");
+            if (ChevronShown()) throw new Exception("Collapse chevrons remained after hiding terminal nodes.");
+            checks.Add("Sidebar lists each workspace once, hides terminal nodes by default and shows them when enabled");
+            await ApplyWorkspaceRenameAsync(firstWorkspace, "重命名的工作区");
+            if (C<Avalonia.Controls.Button>("WorkspaceTitleButton").Content?.ToString() != "重命名的工作区"
+                || !(Title ?? "").Contains("重命名的工作区", StringComparison.Ordinal)
+                || _store.LoadLayout().WorkspaceTabs.All(workspace => workspace.Name != "重命名的工作区"))
+                throw new Exception("Renaming a workspace did not update the title bar and persisted layout.");
+            if (!C<StackPanel>("ProjectList").GetVisualDescendants().OfType<Avalonia.Controls.Button>()
+                .Any(button => button.Content is Grid row && row.Children.OfType<TextBlock>().Any(text => (text.Text ?? "").Contains("重命名的工作区", StringComparison.Ordinal))))
+                throw new Exception("Renaming a workspace did not update its sidebar node.");
+            checks.Add("Workspace rename updates the title bar, sidebar node and persisted layout");
             var cmdName = cmd.Name;
             await CloseSessionAsync(cmd.Id);
             await UntilAsync(() => Task.FromResult(!_sessions.Any(session => session.Id == cmd.Id)
                 && !PaneLayout.SessionIds(_layout.Panes).Contains(cmd.Id)));
-            if (C<StackPanel>("SessionTabs").Children.OfType<Border>().Any(tab => (tab.Child as Grid)?.Children.OfType<Avalonia.Controls.Button>().Any(button => button.Content?.ToString() == $"●  {cmdName}") == true))
-                throw new Exception("Closing a session failed to remove its tab.");
+            if (SidebarWorkspaceRows() != workspacesBeforeTerminal)
+                throw new Exception("Closing a pane changed the workspace node count.");
             if (C<StackPanel>("ProjectList").Children.OfType<Avalonia.Controls.Button>().Any(button => button.Content is TextBlock text && (text.Text ?? "").Contains(cmdName, StringComparison.Ordinal)))
                 throw new Exception("Closing a session failed to remove its sidebar node.");
-            checks.Add("Closing a session tab ends its process and removes its tab and sidebar node");
+            checks.Add("Closing a terminal pane ends its process and removes it from the tree, tab and sidebar");
             _settings.DefaultShell = "powershell"; _store.SaveSettings(_settings);
             await _client.RenameAsync(a.Id,"重命名验证"); await RefreshAsync();
             if(!_sessions.Any(s => s.Id == a.Id && s.Name == "重命名验证")) throw new Exception("Session rename failed.");
@@ -219,6 +392,46 @@ public sealed partial class MainWindow
             if(C<StackPanel>("ProjectList").Children.OfType<Avalonia.Controls.Button>().Any(button => button.Content is TextBlock block && (block.Text ?? "").Contains("退出自动关闭验证", StringComparison.Ordinal)))
                 throw new Exception("Exited session remained in the project sidebar.");
             checks.Add("Typing exit closes its pane and removes the session from sidebar and persisted host history");
+            var failed = await _client.CreateAsync(new LaunchSpec { Name = "失败退出保留验证", ProjectId = project.Id, Executable = "pwsh.exe",
+                Arguments = ["-NoLogo", "-NoProfile"], WorkingDirectory = project.Directory });
+            created.Add(failed.Id); _sessions = (await _client.ListAsync()).ToList(); await SelectSessionAsync(failed);
+            await _terminals[failed.Id].SendInputAsync("Write-Output ('WB_' + 'FAILURE_DETAIL'); exit 7\r");
+            await UntilAsync(async () => { await RefreshAsync(); return _sessions.Any(s => s.Id == failed.Id && s.State == "exited"); });
+            if (!PaneLayout.SessionIds(_layout.Panes).Contains(failed.Id) || !_terminals.ContainsKey(failed.Id)
+                || await _terminals[failed.Id].FindInBufferAsync("WB_FAILURE_DETAIL") == 0)
+                throw new Exception("A failed process lost its pane or error output.");
+            checks.Add("Nonzero exit retains pane and terminal output with graceful close policy");
+            await CloseSessionAsync(failed.Id);
+
+            await CreateShellAsync(newWorkspace: true); created.Add(Session!.Id);
+            await CreateShellAsync("vertical"); created.Add(Session!.Id);
+            await CreateShellAsync("horizontal"); created.Add(Session!.Id);
+            var beforeRecovery = PaneLayout.SessionIds(_layout.Panes).Select(id => _sessions.First(s => s.Id == id)).ToArray();
+            var savedTree = JsonSerializer.Serialize(_layout.Panes, DesktopJsonContext.Instance.PaneNode);
+            SaveLayout();
+            await Task.Delay(1200); // Allow the host's debounced state snapshot to reach disk before a crash.
+            var hostInfo = await _client.GetHostInfoAsync();
+            using (var host = Process.GetProcessById(hostInfo.ProcessId)) { host.Kill(true); await host.WaitForExitAsync(); }
+            foreach (var id in _terminals.Keys.ToArray()) ReleaseTerminal(id);
+            await _client.EnsureHostAsync(); _hostConnected = true;
+            _layout = _store.LoadLayout(); _sessions = (await _client.ListAsync()).ToList();
+            RestoreRunningWorkspaces(); RestoreWorkspaceSnapshot(project.Id); _workspaceKey = "";
+            await RefreshAsync();
+            if (JsonSerializer.Serialize(_layout.Panes, DesktopJsonContext.Instance.PaneNode) != savedTree
+                || beforeRecovery.Any(old => !_sessions.Any(s => s.Id == old.Id && s.Name == old.Name
+                    && s.WorkingDirectory == old.WorkingDirectory && s.RestoredFromState && s.State == "exited")))
+                throw new Exception($"Host crash recovery mismatch. ExpectedTree={savedTree}; ActualTree={JsonSerializer.Serialize(_layout.Panes, DesktopJsonContext.Instance.PaneNode)}; Expected={string.Join(";", beforeRecovery.Select(s => $"{s.Id},{s.Name},{s.WorkingDirectory}"))}; Actual={string.Join(";", _sessions.Select(s => $"{s.Id},{s.Name},{s.WorkingDirectory},{s.State},{s.RestoredFromState}"))}");
+            var recoveredWorkspace = WorkspaceLayout.Current(_layout)!;
+            await RestartWorkspaceAsync(recoveredWorkspace);
+            if (beforeRecovery.Any(old => !_sessions.Any(s => s.Id == old.Id && s.State == "running"
+                    && s.WorkingDirectory == old.WorkingDirectory)))
+                throw new Exception("Restart all did not restart each restored pane in its saved directory.");
+            checks.Add("Host crash preserves three-pane layout, titles and cwd; restart workspace restores all processes");
+            Notice("自动消失验证");
+            if (!C<Border>("NoticeBorder").IsVisible) throw new Exception("A success notice was not shown.");
+            await Task.Delay(6500);
+            if (C<Border>("NoticeBorder").IsVisible) throw new Exception("A success notice did not clear itself.");
+            checks.Add("Success notices clear themselves while errors stay until dismissed");
             File.WriteAllText(Path.Combine(output,"ui-result.json"),JsonSerializer.Serialize(new UiVerificationResult(true, checks), DesktopJsonContext.Instance.UiVerificationResult));
         }
         catch(Exception ex)

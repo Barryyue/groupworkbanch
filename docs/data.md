@@ -17,6 +17,14 @@ Console.WriteLine(isolated.DatabasePath);
 
 首次建库仅初始化一次五个工具：`powershell`（pwsh，`-NoLogo`）、`cmd`（cmd）、`claude`（claude）、`codex`（codex）、`custom`（空 executable 的编辑模板）。初始化不会声称这些工具已安装。用户删除工具后重新打开 store 不会再添加。Custom 需要用户设置实际 executable；还可以使用任意新 ID 的 ToolProfile 添加更多工具。
 
+## preview.2 生命周期字段
+
+数据库及 JSON schema 仍为 1。新增字段具有旧文档默认值：`CloseOnExit="graceful"`（另支持 `always|never`）、`RestoreOnHostRestart="ask"`（另支持 `auto|never`）、`ConfirmCloseRunningSessions=true`、`ShowSidebarTerminals=false`（侧栏默认只显示工作区，启用后显示工作区内的终端节点）、`Shortcuts`（命令 id → 快捷键覆盖，默认空表示使用内置值，仅保存与默认不同的项）、`SidebarCollapsed`（左侧面板是否收起，默认展开）。保存设置和导入时校验枚举，错误导入保持原库。
+
+`ToolProfile.ResumeArguments` 默认为空列表，使用与 `Arguments` 相同的参数校验，支持持久化和导出导入。它目前只作为恢复模板保存；普通启动与重启使用原始 Arguments，不隐式添加 AI resume 参数。历史 exited 会话 ID 及布局叶节点保留，终端输出只在 Host 内存中回放，不在数据库保存。
+
+桌面层通过 `Program.CreateSessionClientOptions()` 将数据目录、ReplayEnabled、LogEnabled 传给 Host；设置在启动新 Host 时生效。默认目录保留旧 pipe 并迁移旧 Host 元数据，自定义目录使用目录哈希隔离 pipe。原先 `new WorkbenchStore()` 的类库默认目录与桌面传入目录是不同接口，桌面当前默认路径见 README。
+
 ## 模型
 
 所有模型均为公开可变 class，具有无参构造，适用于 UI 编辑与 JSON 序列化；未实现 INotifyPropertyChanged。ID 默认为随机 GUID 的 N 格式字符串，匹配区分大小写。

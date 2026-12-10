@@ -19,6 +19,8 @@ public sealed class ToolProfile
     public string Name { get; set; } = "";
     public string Executable { get; set; } = "";
     public List<string> Arguments { get; set; } = new();
+    // Used only for an explicitly requested resume; ordinary launches keep Arguments.
+    public List<string> ResumeArguments { get; set; } = new();
     public Dictionary<string, string> Environment { get; set; } = new();
     public string Color { get; set; } = "#7C8CFF";
 }
@@ -33,6 +35,17 @@ public sealed class AppSettings
     public string TerminalBackground { get; set; } = "theme";
     public double TerminalBackgroundOpacity { get; set; } = 100;
     public bool CloseToTray { get; set; } = true;
+    public string CloseOnExit { get; set; } = "graceful";
+    public string RestoreOnHostRestart { get; set; } = "ask";
+    public bool ConfirmCloseRunningSessions { get; set; } = true;
+    /// <summary>Sidebar shows terminal nodes under each workspace. Off by default to keep the tree short.</summary>
+    public bool ShowSidebarTerminals { get; set; }
+    /// <summary>Left dock collapsed to give the terminal the full width.</summary>
+    public bool SidebarCollapsed { get; set; }
+    /// <summary>Width of the left dock in device-independent pixels.</summary>
+    public double SidebarWidth { get; set; } = 248;
+    /// <summary>Command id → key gesture overrides. Empty keeps the built-in defaults.</summary>
+    public Dictionary<string, string> Shortcuts { get; set; } = new(StringComparer.Ordinal);
     public bool ReplayEnabled { get; set; } = true;
     public bool LogEnabled { get; set; }
     public Dictionary<string, string> GlobalEnvironment { get; set; } = new();

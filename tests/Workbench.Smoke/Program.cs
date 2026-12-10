@@ -32,6 +32,18 @@ static int Child(string[] arguments)
             for (var i = 0; i < 90000; i++) Console.WriteLine($"LONG_{i:D6}_abcdefghijklmnopqrstuvwxyz0123456789_END");
             Console.WriteLine("OVERFLOW_DONE");
         }
+        else if (line.StartsWith("osc ", StringComparison.Ordinal))
+        {
+            var target = Encoding.UTF8.GetString(Convert.FromBase64String(line[4..]));
+            Console.Write("\u001b]7;" + new Uri(target).AbsoluteUri + "\u0007");
+            Console.WriteLine("OSC_DONE");
+        }
+        else if (line.StartsWith("osc-title ", StringComparison.Ordinal))
+        {
+            var reported = Encoding.UTF8.GetString(Convert.FromBase64String(line[10..]));
+            Console.Write("\u001b]2;" + reported + "\u0007");
+            Console.WriteLine("OSC_TITLE_DONE");
+        }
         else if (line == "exit") { Console.WriteLine("FINAL_OUTPUT_BEFORE_EXIT"); return 37; }
         else Console.WriteLine("ECHO=" + B64(line));
     }
@@ -103,6 +115,8 @@ static async Task<int> SmokeAsync(string[] args)
     try
     {
         await CheckProtocolAsync();
+        await ReconnectVerification.RunAsync(Check);
+        await OscVerification.RunAsync(Check, client, cwd);
         CheckDataSmoke(Path.Combine(temp, "data"));
         await Task.WhenAll(Enumerable.Range(0, 4).Select(_ => client.EnsureHostAsync()));
         hostPids.Add(client.HostProcessId!.Value);
@@ -231,7 +245,7 @@ static async Task<int> SmokeAsync(string[] args)
         using (var hostProcess = Process.GetProcessById(hostPid)) { hostProcess.Kill(); await hostProcess.WaitForExitAsync(); }
         await client.EnsureHostAsync(); hostPids.Add(client.HostProcessId!.Value);
         var history = (await client.ListAsync()).Single(s => s.Id == created.Id);
-        Check(history.Pid == 0 && history.State == "exited" && history.Name == "Renamed" && history.Launch.Arguments.SequenceEqual(spec.Arguments), "host restart restores saved session metadata and exact launch spec");
+        Check(history.Pid == 0 && history.RestoredFromState && history.State == "exited" && history.Name == "Renamed" && history.Launch.Arguments.SequenceEqual(spec.Arguments), "host restart restores saved session metadata and exact launch spec");
         var restored = await client.RestartAsync(created.Id);
         current = await client.AttachAsync(restored.Id); recording = new Recorder(current.ReaderStream);
         await recording.WaitContains("ARG4=" + B64(expectedArgs[4]));
@@ -240,6 +254,44 @@ static async Task<int> SmokeAsync(string[] args)
         await client.StopAsync(restored.Id);
         Check(await client.DeleteAsync(restored.Id) && !(await client.ListAsync()).Any(s => s.Id == restored.Id), "exited session deletion removes persisted host history");
         Check(await client.DeleteAsync(restored.Id), "deleting an already removed session is idempotent");
+        var info = await client.GetHostInfoAsync();
+        Check(!string.IsNullOrWhiteSpace(info.ProgramVersion), "host reports application version");
+        using var shutdownProcess = Process.GetProcessById(info.ProcessId);
+        await client.ShutdownAsync();
+        Check(shutdownProcess.HasExited, "shutdown waits for host exit");
+        await client.ShutdownAsync();
+        Check(true, "shutdown without running host is idempotent");
+        var quietState = Path.Combine(temp, "quiet-state.json");
+        var quietLog = Path.Combine(temp, "quiet.log");
+        using (var quiet = new SessionClient(options with { PipeName = options.PipeName + "-quiet", StatePath = quietState, LogPath = quietLog, ReplayEnabled = false, LogEnabled = false }))
+        {
+            await quiet.EnsureHostAsync(); hostPids.Add(quiet.HostProcessId!.Value);
+            var quietSession = await quiet.CreateAsync(spec with { Id = "quiet" });
+            using (var initial = await quiet.AttachAsync(quietSession.Id))
+            {
+                var first = new Recorder(initial.ReaderStream);
+                await first.WaitContains("BOOT_READY");
+                await first.StopAsync();
+            }
+            using (var again = await quiet.AttachAsync(quietSession.Id))
+            {
+                var live = new Recorder(again.ReaderStream);
+                await Send(again, "quiet-live-marker");
+                await live.WaitContains("ECHO=" + B64("quiet-live-marker"));
+                Check(!live.Text.Contains("BOOT_READY"), "disabled replay retains live output but omits old output");
+                await live.StopAsync();
+            }
+            var modified = File.GetLastWriteTimeUtc(quietState);
+            await Task.Delay(1200);
+            Check(File.GetLastWriteTimeUtc(quietState) == modified, "idle host does not rewrite unchanged state");
+            using var childProcess = Process.GetProcessById(quietSession.Pid);
+            await quiet.ShutdownAsync();
+            Check(childProcess.HasExited, "graceful shutdown reaps running PTY child");
+            Check(!File.Exists(quietLog), "disabled host logging creates no log file");
+            await quiet.EnsureHostAsync(); hostPids.Add(quiet.HostProcessId!.Value);
+            Check((await quiet.ListAsync()).Single().RestoredFromState, "graceful shutdown preserves history for next start");
+            await quiet.ShutdownAsync();
+        }
         Check(true, "all host/session smoke scenarios completed");
         Console.WriteLine("Smoke artifacts: " + temp);
         return 0;

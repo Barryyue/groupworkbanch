@@ -2,7 +2,7 @@
 
 <img src="src/Workbench.Desktop/Assets/app.png" alt="TermFold folded terminal logo" width="96" height="96" />
 
-Cross-platform desktop CLI and AI terminal workspace built with .NET 10, Avalonia 12, official AtomUI NuGet packages, and a persistent isolated PTY host. Windows and Ubuntu 24.04 x64 self-contained builds pass real PTY lifecycle regression. Windows UI acceptance covers 24 scenarios. NativeAOT is an opt-in publish mode.
+Cross-platform desktop CLI and AI terminal workspace built with .NET 10, Avalonia 12, official AtomUI NuGet packages, and a persistent isolated PTY host. Windows and Ubuntu 24.04 x64 self-contained builds pass real PTY lifecycle regression. Windows UI acceptance covers 36 scenarios, including failed-process output, host-restart workspace recovery, vector window controls, and workspace-scoped terminal creation. NativeAOT is an opt-in publish mode.
 
 ## Run
 
@@ -39,7 +39,7 @@ TermFold stores settings, projects, tool presets, session history, and window la
 
 On the first launch, when the new location has no `workbench.db`, TermFold copies data from the previous `GroupWorkbench` location, or the older `Workbench` location. SQLite's backup API includes committed WAL data; the old files stay in place as a rollback copy. Existing files in the new location are preserved, and an existing new database takes precedence. If migration is interrupted or fails, TermFold opens the old location and retries on a later launch. Close older app versions before upgrading to avoid two versions writing to separate copies after migration.
 
-Set `TERMFOLD_DATA` to select an explicit data location. The legacy `GROUPWORKBENCH_DATA` variable remains supported; `TERMFOLD_DATA` takes precedence when both are nonempty. Explicit locations are used directly without automatic migration. Existing project paths, namespace names, database names, and protocol identities are retained for compatibility.
+Set `TERMFOLD_DATA` to select an explicit data location. The legacy `GROUPWORKBENCH_DATA` variable remains supported; `TERMFOLD_DATA` takes precedence when both are nonempty. Explicit locations are used directly without automatic migration, with an independent host pipe, state file and log under that location. Replay and host diagnostic logging settings take effect when a host starts; they do not reconfigure an already running host. The default data location keeps the legacy pipe identity for compatibility, imports existing legacy host metadata, and reports a host/application version mismatch so an idle host can be restarted from the command palette. Existing project paths, namespace names, database names, and protocol identities are retained for compatibility.
 
 ## Brand assets
 
@@ -61,20 +61,23 @@ dotnet run --project tests/Workbench.Smoke/Workbench.Smoke.csproj
 dotnet build tests/Workbench.Smoke/Workbench.Smoke.csproj -c Release -v minimal
 ```
 
-For deployment, copy the full session host output folder into the desktop output's `host` folder; `scripts/publish.ps1` does this. Host restart preserves historical session metadata and launch configuration; exited historical sessions must be explicitly restarted before attaching a terminal.
+For deployment, copy the full session host output folder into the desktop output's `host` folder; `scripts/publish.ps1` does this. Host restart restores historical panes, workspace layout, titles, startup directories and launch configuration. A session host started by an older build is switched automatically once it is idle, so the version notice appears at most once instead of on every launch. The sidebar width is draggable and persisted, and shell titles reported through OSC 0/2 appear in the status bar. The default recovery setting (`ask`) keeps historical panes with a restart button; workspace context menus can restart all panes. Settings also offer `auto` and `never`. Running processes and in-memory replay do not survive a host or machine restart. The default exit policy (`graceful`) closes successful exits and preserves failed-process output; `always` and `never` are available. Closing running sessions asks for confirmation. Normal shells load the user's profile. Terminals that emit OSC 7 (PowerShell, bash, zsh, WSL prompts) update the session directory, so restarts and recovery reopen where the shell last was; without OSC 7 the startup directory is kept. If the streaming pipe drops while the host is alive, the pane reconnects automatically and resumes after the last byte it received; when the gap was already evicted from bounded replay, the pane reports the break instead of silently mixing two output streams.
 
 ## Workspaces and shortcuts
 
-Each top tab is a workspace with its own terminal split tree. Switching folders restores the selected workspace, pane ratios and focused terminal. Folder context menus open the directory, create a workspace, or remove its application entry while preserving files on disk.
+Workspaces live in the sidebar under each folder; there is no second tab strip, so the terminal area keeps the full height. The sidebar collapses from the status-bar icon or `Ctrl+B`. Its header keeps only two icon actions: search (`Ctrl+F`) and add-folder (`Ctrl+O`); starting a search turns that header row into the filter field, and Enter/Esc restores the icons. Opening a folder stays on `Ctrl+Shift+E` and the folder menu. The title bar shows folder / workspace, and clicking that workspace name (or pressing `F2`) renames it in place. Switching folders restores the selected workspace, pane ratios and focused terminal. Folder context menus open the directory, create a workspace, or remove its application entry while preserving files on disk. The sidebar mirrors that hierarchy: a directory lists each workspace once, and each workspace lists only its own terminals.
+
+A new terminal (`Ctrl+Shift+T` or the command palette) always becomes another pane of the workspace you are in; `Ctrl+Shift+N` or the folder context menu starts a new workspace. Click the pane title button (or press `F2`) to rename that terminal inline with a single underline and no input chrome; `Shift+F2` renames the current workspace. Every command gesture can be rebound in Settings → 自定义快捷键, and only real overrides are stored. Workspaces are renamed from the tab or sidebar context menu, and the new name is persisted. By default the sidebar shows only workspaces; enable “在侧栏工作区下显示终端节点” in settings when you also want terminal rows. Window buttons are vector icons that follow the theme, with a restore glyph while maximized.
 
 - `Ctrl+Tab`: cycle workspaces.
+- `Ctrl+Shift+T` / `Ctrl+Shift+N`: new terminal in the current workspace / new workspace.
 - `Alt+Shift+Arrow`: resize the closest split along that axis.
 - `Ctrl+Alt+Up/Down`: increase/decrease window opacity; `Ctrl+Alt+0` resets it.
 - `Esc`: close a dialog.
 
 ## Installers and updates
 
-Current delivery: **0.1.0-preview.1**. Final packages live under `artifacts/releases/<version>/packages/`; other build and test directories are not versioned releases. Local delivery notes sit beside the packages; temporary test logs and build outputs are excluded from the cleaned delivery archive. See the [incremental version roadmap](docs/roadmap.md) for planned release contents and the artifact directory convention.
+Current packaged delivery: **0.1.0-preview.1**. Current source version: **0.1.0-preview.2** (remediation changes; new installers are not yet released). Final packages live under `artifacts/releases/<version>/packages/`; other build and test directories are not versioned releases. Local delivery notes sit beside the packages; temporary test logs and build outputs are excluded from the cleaned delivery archive. See the [incremental version roadmap](docs/roadmap.md) for planned release contents and the artifact directory convention.
 
 `./scripts/package.ps1 -Runtime win-x64` builds a per-user Inno Setup installer. On Linux, `./scripts/package.ps1 -Runtime linux-x64` builds deb and tar.gz packages. Self-contained packages include .NET and the session host. `-SkipPublish` packages an existing publish directory. Each package has a SHA256 sidecar.
 
@@ -84,6 +87,9 @@ Version and update settings select stable or preview; downloads verify repositor
 
 - [docs/data.md](docs/data.md) — 数据层 API：持久化、配置、环境解析、诊断、只读 Git。
 - [docs/competitive-analysis.md](docs/competitive-analysis.md) — 竞品分析：同类产品的功能矩阵、优势提炼、可借鉴清单与路线图。
+- [docs/competitive-deep-dive.md](docs/competitive-deep-dive.md) — 深度竞品对比：20 个竞品页面级核验、7 对手对比矩阵、代码锚定的能力盘点，以及定位修正。
+- [docs/optimization-backlog.md](docs/optimization-backlog.md) — 优化执行清单：按 ROI 排序的 TF-P0/P1/P2 待办，含代码位置、验收口径、成本与状态列，是当前唯一的执行事实来源。
+- [docs/ui-walkthrough.md](docs/ui-walkthrough.md) — UI 走查记录与后续优化清单。
 - [docs/remediation-plan.md](docs/remediation-plan.md) — 问题清单与整改方案：按 P0–P3 分级，含代码定位、修复方案与验收标准。
 
 Third-party notices and source attribution: [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).

@@ -14,6 +14,7 @@ internal sealed class HostedSession
     private readonly Queue<OutputFrame> _replay = new();
     private readonly SemaphoreSlim _inputGate = new(1);
     private readonly HostLog _log;
+    private readonly Action _changed;
     private Subscription? _subscriber;
     private int _replayBytes;
     private long _offset;
@@ -22,11 +23,13 @@ internal sealed class HostedSession
     private string _name;
     private int _columns;
     private int _rows;
+    private string? _oscTitle;
     private readonly Task _pump;
+    private readonly OscDirectoryTracker _directories = new();
     private readonly DateTimeOffset _createdAt = DateTimeOffset.UtcNow;
-    public LaunchSpec Launch { get; }
+    public LaunchSpec Launch { get; private set; }
 
-    public HostedSession(LaunchSpec launch, IPtyConnection pty, int replayLimit, HostLog log)
+    public HostedSession(LaunchSpec launch, IPtyConnection pty, int replayLimit, HostLog log, Action changed)
     {
         Launch = launch;
         _name = launch.Name;
@@ -36,6 +39,7 @@ internal sealed class HostedSession
         _pid = pty.Pid;
         _replayLimit = replayLimit;
         _log = log;
+        _changed = changed;
         _pump = Task.Run(PumpAsync);
     }
 
@@ -45,7 +49,7 @@ internal sealed class HostedSession
         Id = Launch.Id!, Name = _name, ProjectId = Launch.ProjectId, Executable = Launch.Executable,
         Arguments = Launch.Arguments, WorkingDirectory = Launch.WorkingDirectory, Pid = _pid,
         State = _exitCode.HasValue ? "exited" : "running", ExitCode = _exitCode, ExitSignal = _exitSignal,
-        Columns = _columns, Rows = _rows, CreatedAt = _createdAt, Launch = Launch with { Name = _name, Columns = _columns, Rows = _rows }
+        Columns = _columns, Rows = _rows, CreatedAt = _createdAt, OscTitle = _oscTitle, Launch = Launch with { Name = _name, Columns = _columns, Rows = _rows }
     };
 
     public SessionInfo Rename(string name)
@@ -105,6 +109,7 @@ internal sealed class HostedSession
             _pty.Resize(columns, rows);
             _columns = columns;
             _rows = rows;
+            _changed();
         }
     }
     public static void ValidateSize(int columns, int rows)
@@ -136,6 +141,8 @@ internal sealed class HostedSession
             {
                 var read = await _pty.ReaderStream.ReadAsync(buffer);
                 if (read == 0) break;
+                // OSC 7 is observed before publishing so restart and restore use the latest directory.
+                var reported = _directories.Feed(buffer.AsSpan(0, read));
                 lock (_gate)
                 {
                     var frame = new OutputFrame(_offset, buffer.AsSpan(0, read).ToArray());
@@ -157,6 +164,9 @@ internal sealed class HostedSession
                             _replayBytes -= excess;
                         }
                     }
+                    if (reported.Directory is not null) Launch = Launch with { WorkingDirectory = reported.Directory };
+                    if (reported.Title is not null) _oscTitle = reported.Title;
+                    if (reported.Directory is not null || reported.Title is not null) _changed();
                     PublishLocked(Message.Create(null, "output", frame));
                 }
             }
@@ -172,6 +182,7 @@ internal sealed class HostedSession
                 _exitSignal = _pty.ExitSignal;
                 PublishLocked(Message.Create(null, "exit", new ExitFrame(_exitCode.Value, _exitSignal)));
             }
+            _changed();
             _log.Write($"exited {Launch.Id} code={_exitCode} signal={_exitSignal}");
             // History/replay survive without retaining native process, job and pipe handles indefinitely.
             _pty.Dispose();
