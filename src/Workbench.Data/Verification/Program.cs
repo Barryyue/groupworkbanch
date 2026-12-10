@@ -2,7 +2,7 @@ using System.Diagnostics;
 using System.Text.Json;
 using Workbench.Data;
 
-var root = Path.Combine(Path.GetTempPath(), "GroupWorkbench.Data.Verification", Guid.NewGuid().ToString("N"));
+var root = Path.Combine(Path.GetTempPath(), "TermFold.Data.Verification", Guid.NewGuid().ToString("N"));
 Directory.CreateDirectory(root);
 var checks = new List<string>();
 void Check(bool condition, string name)
@@ -26,7 +26,7 @@ async Task Run(string executable, string cwd, params string[] args)
 
 var storePath = Path.Combine(root, "original");
 var store = new WorkbenchStore(storePath);
-Check(store.LoadTools().Select(t => t.Id).SequenceEqual(new[] { "powershell", "cmd", "claude", "codex", "custom" }), "five default tools");
+Check(store.LoadTools().Select(t => t.Id).SequenceEqual(OperatingSystem.IsWindows() ? new[] { "powershell", "cmd", "claude", "codex", "custom" } : new[] { "bash", "sh", "claude", "codex", "custom" }), "five default tools");
 var defaults = store.LoadSettings();
 Check(defaults.Theme == "dark" && defaults.ColorTheme == "workbench" && defaults.FontSize == 14 && defaults.FontFamily == "Cascadia Mono" && defaults.CloseToTray && defaults.ReplayEnabled && !defaults.LogEnabled, "settings defaults");
 var project = new ProjectProfile("project';--", "项目 Unicode", root, true) { Environment = new() { ["LAYER"] = "project", ["PROJECT_ONLY"] = "yes" } };
@@ -75,6 +75,27 @@ Check(EnvironmentResolver.ResolveLaunch(settings, tool, project, plan, false).Ar
 target.DeleteProject(project.Id);
 Check(target.LoadProjects().Count == 0 && target.LoadLaunchPlans().Count == 0 && target.LoadSessions().Count == 0 && target.LoadLayout().SelectedSessionId is null && target.LoadLayout().SelectedProjectId is null && target.LoadLayout().SecondarySessionId is null, "project deletion cascades metadata and clears layout");
 
+var legacy = new SavedLayout { SelectedProjectId = "p", SelectedSessionId = "one", SecondarySessionId = "two", Panes = PaneLayout.Split(PaneLayout.Single("one"), "one", "two", "vertical") };
+WorkspaceLayout.Migrate(legacy);
+Check(legacy.WorkspaceTabs.Count == 1 && WorkspaceLayout.Current(legacy)?.ProjectId == "p" && PaneLayout.SessionIds(WorkspaceLayout.Current(legacy)?.Panes).Count() == 2, "legacy global pane layout migrates to one workspace");
+WorkspaceLayout.Migrate(legacy);
+Check(legacy.WorkspaceTabs.Count == 1, "workspace migration is idempotent");
+var directoryLegacy = new SavedLayout { SelectedProjectId = "p", Workspaces = new() { ["p"] = new() { SelectedSessionId = "one", Panes = PaneLayout.Single("one") } } };
+WorkspaceLayout.Migrate(directoryLegacy);
+Check(directoryLegacy.WorkspaceTabs.Single().ProjectId == "p" && directoryLegacy.Workspaces.Count == 0, "per directory legacy snapshots migrate without resurrection");
+var originalWorkspace = legacy.WorkspaceTabs.Single();
+var secondWorkspace = new WorkspacePaneState { ProjectId = "p", Name = "second", SelectedSessionId = "three", Panes = PaneLayout.Single("three") };
+legacy.WorkspaceTabs.Add(secondWorkspace); WorkspaceLayout.Capture(legacy); WorkspaceLayout.Select(legacy, secondWorkspace, "p");
+WorkspaceLayout.Select(legacy, originalWorkspace, "p");
+Check(PaneLayout.SessionIds(legacy.Panes).SequenceEqual(new[] { "one", "two" }), "multiple workspaces preserve independent split trees");
+var workspaceStore = new WorkbenchStore(Path.Combine(root, "workspaces"));
+workspaceStore.SaveProject(new("p", "workspace directory", root)); workspaceStore.SaveLayout(legacy);
+var roundtripWorkspace = new WorkbenchStore(Path.Combine(root, "workspaces")).LoadLayout();
+Check(roundtripWorkspace.WorkspaceTabs.Count == 2 && roundtripWorkspace.SelectedWorkspaceId == originalWorkspace.Id, "multiple workspaces and selection survive SQLite reload using source generated JSON");
+WorkspaceLayout.RemoveSession(roundtripWorkspace, "two");
+Check(PaneLayout.SessionIds(roundtripWorkspace.Panes).SequenceEqual(new[] { "one" }) && PaneLayout.SessionIds(roundtripWorkspace.WorkspaceTabs.Single(w => w.Id == secondWorkspace.Id).Panes).Single() == "three", "removing pane collapses only its owning workspace");
+workspaceStore.DeleteProject("p");
+Check(workspaceStore.LoadLayout().WorkspaceTabs.Count == 0 && Directory.Exists(root), "removing directory clears workspace metadata and preserves disk directory");
 var diagnostics = new DiagnosticsService();
 var dotnet = await diagnostics.CheckAsync(new ToolProfile { Executable = "dotnet" }, root);
 Check(dotnet.Executable.Found && dotnet.WorkingDirectoryExists && dotnet.Version.Succeeded && dotnet.Version.Version is not null && !dotnet.Connectivity.Attempted, "real dotnet resolution/version and no default network request");

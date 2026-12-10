@@ -5,3 +5,5 @@ artifacts/
 *.log
 .vs/
 *.user
+# Local reference checkouts; production uses NuGet packages.
+third_party/

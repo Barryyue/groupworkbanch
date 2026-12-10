@@ -76,7 +76,7 @@ public static class Wire
         null => JsonDocument.Parse("null").RootElement.Clone(),
         LaunchSpec x => JsonSerializer.SerializeToElement(x, ProtocolJsonContext.TypeInfo<LaunchSpec>()),
         SessionInfo x => JsonSerializer.SerializeToElement(x, ProtocolJsonContext.TypeInfo<SessionInfo>()),
-        SessionInfo[] x => JsonSerializer.SerializeToElement(x, ProtocolJsonContext.TypeInfo<SessionInfo[]>()),
+        SessionInfo[] x => JsonSerializer.SerializeToElement(x.ToList(), ProtocolJsonContext.TypeInfo<List<SessionInfo>>()),
         HostInfo x => JsonSerializer.SerializeToElement(x, ProtocolJsonContext.TypeInfo<HostInfo>()),
         SessionId x => JsonSerializer.SerializeToElement(x, ProtocolJsonContext.TypeInfo<SessionId>()),
         RenameRequest x => JsonSerializer.SerializeToElement(x, ProtocolJsonContext.TypeInfo<RenameRequest>()),

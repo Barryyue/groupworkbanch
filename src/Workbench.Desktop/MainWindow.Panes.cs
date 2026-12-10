@@ -39,12 +39,13 @@ public sealed partial class MainWindow
 
     private async Task SelectSessionAsync(SessionInfo session)
     {
-        if (session.ProjectId != _layout.SelectedProjectId || !PaneLayout.SessionIds(_layout.Panes).Contains(session.Id))
+        if (session.ProjectId is not { } projectId) return;
+        var owner = _layout.WorkspaceTabs.FirstOrDefault(w => w.ProjectId == projectId && PaneLayout.SessionIds(w.Panes).Contains(session.Id));
+        if (owner is null) BeginWorkspace(projectId, session.Id, session.Name);
+        else if (owner.Id != _layout.SelectedWorkspaceId)
         {
-            _layout.Panes = PaneLayout.Single(session.Id);
-            _layout.SecondarySessionId = null;
+            SaveWorkspaceSnapshot(); WorkspaceLayout.Select(_layout, owner, projectId);
         }
-        _layout.SelectedProjectId = session.ProjectId;
         _layout.SelectedSessionId = session.Id;
         SaveLayout(); RenderNavigation(); await RenderWorkspaceAsync(); FocusActiveTerminal();
         await RefreshGitStatusAsync(force: true);
@@ -66,30 +67,11 @@ public sealed partial class MainWindow
 
     private void CloseExitedPane(string id)
     {
-        var existing = PaneLayout.SessionIds(_layout.Panes).ToHashSet(StringComparer.Ordinal);
-        if (!existing.Contains(id) && _layout.SelectedSessionId != id) return;
-        var selectedWasClosed = _layout.SelectedSessionId == id;
-        existing.Remove(id);
-        _layout.Panes = PaneLayout.Normalize(_layout.Panes, existing);
-        var visible = PaneLayout.SessionIds(_layout.Panes).ToList();
-        if (selectedWasClosed || _layout.SelectedSessionId is not { } selected || !visible.Contains(selected))
-            _layout.SelectedSessionId = visible.FirstOrDefault();
-        if (visible.Count == 0 && selectedWasClosed)
-        {
-            var next = _sessions.FirstOrDefault(s => s.ProjectId == _layout.SelectedProjectId && s.State == "running" && s.Id != id);
-            if (next is not null)
-            {
-                _layout.Panes = PaneLayout.Single(next.Id);
-                _layout.SelectedSessionId = next.Id;
-                visible.Add(next.Id);
-            }
-        }
-        _layout.SecondarySessionId = visible.FirstOrDefault(sessionId => sessionId != _layout.SelectedSessionId);
-        _workspaceKey = "";
-        SaveLayout();
+        WorkspaceLayout.RemoveSession(_layout, id);
+        ReleaseTerminal(id);
+        _workspaceKey = ""; SaveLayout();
         _ = RefreshGitStatusAsync(force: true);
     }
-
     private void FocusActiveTerminal()
     {
         if (_layout.SelectedSessionId is {} id && _terminals.TryGetValue(id, out var terminal)) terminal.Focus();
@@ -188,6 +170,21 @@ public sealed partial class MainWindow
         _layout.Panes = Session is {} session ? PaneLayout.Single(session.Id) : null;
         _layout.SecondarySessionId = null;
         SaveLayout(); await RenderWorkspaceAsync();
+    }
+
+    private void AdjustActiveSplit(Key direction)
+    {
+        if (_layout.Panes is null || _layout.SelectedSessionId is not { } active) return;
+        var orientation = direction is Key.Left or Key.Right ? "vertical" : "horizontal";
+        PaneNode? Find(PaneNode? node)
+        {
+            if (node is null || node.SessionId is not null || !PaneLayout.SessionIds(node).Contains(active)) return null;
+            return Find(node.First) ?? Find(node.Second) ?? (node.Orientation == orientation ? node : null);
+        }
+        var split = Find(_layout.Panes);
+        if (split is null) return;
+        split.Ratio = Math.Clamp(split.Ratio + (direction is Key.Right or Key.Down ? 0.05 : -0.05), 0.1, 0.9);
+        _workspaceKey = ""; SaveLayout(); _ = RenderWorkspaceAsync();
     }
 
     private void MovePaneFocus(Key direction)

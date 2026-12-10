@@ -15,7 +15,7 @@ public sealed partial class MainWindow
         var d = new FormDialog("工作台设置");
         var colorTheme = d.Select("配色主题",AppThemeCatalog.Presets.Select(x => x.Name).ToArray(),AppThemeCatalog.IndexOf(_settings.ColorTheme));
         var theme = d.Select("外观",new[]{"深色","浅色"},_settings.Theme == "light" ? 1 : 0);
-        d.Note("配色预设会同步工作台界面与 AtomUI 控件主色；外观单独控制深色或浅色。支持 GroupWorkbench、VS Code、IntelliJ IDEA、Atom 和 GitHub。");
+        d.Note("配色预设会同步工作台界面与 AtomUI 控件主色；外观单独控制深色或浅色。支持 TermFold、VS Code、IntelliJ IDEA、Atom 和 GitHub。");
         var shellChoices = OperatingSystem.IsWindows() ? new[] { "PowerShell", "cmd" } : new[] { "bash", "sh" };
         var storedShell = _settings.DefaultShell switch { "cmd" => "cmd", "bash" => "bash", "sh" => "sh", _ => OperatingSystem.IsWindows() ? "PowerShell" : "bash" };
         var shellIndex = Array.IndexOf(shellChoices, storedShell);
@@ -27,7 +27,7 @@ public sealed partial class MainWindow
         var tray = d.Check("关闭窗口时收起到托盘",_settings.CloseToTray);
         var proxy = d.Text("全局代理",_settings.GlobalProxy,"http://127.0.0.1:7890");
         var env = d.Text("全局环境变量",FormDialog.FormatEnvironment(_settings.GlobalEnvironment),"KEY=VALUE，每行一项",true);
-        d.Note("终端快捷键：Ctrl+Tab / Ctrl+Shift+Tab 切换会话；Ctrl+Shift+C/V 复制/粘贴；Ctrl+Plus/Minus/0 缩放；Shift+PgUp/PgDn 翻页；Ctrl+Shift+Home/End 跳到首尾。Ctrl+C 在选中文本时复制，否则向 Shell 发送中断。背景色支持 theme 或 #RRGGBB，透明度 0–100%。");
+        d.Note("终端快捷键：Ctrl+Tab / Ctrl+Shift+Tab 切换工作区；Ctrl+Shift+C/V 复制/粘贴；Ctrl+Plus/Minus/0 缩放；Shift+PgUp/PgDn 翻页；Ctrl+Shift+Home/End 跳到首尾。Ctrl+C 在选中文本时复制，否则向 Shell 发送中断。背景色支持 theme 或 #RRGGBB，透明度 0–100%。");
         d.Note("环境与代理配置应用于新建会话。现有会话保留启动时的环境。配置在本机保存，导出配置也会包含环境变量值。");
         d.Note("工具与数据");
         var toolsButton = new AButton { Content = "管理工具预设…", HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Stretch };
@@ -35,6 +35,10 @@ public sealed partial class MainWindow
         var transferButton = new AButton { Content = "导入 / 导出工作台配置…", HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Stretch };
         transferButton.Click += (_, _) => { d.Close(true); TransferClick(this, new RoutedEventArgs()); };
         d.Fields.Children.Add(toolsButton); d.Fields.Children.Add(transferButton);
+        var updatesButton = new AButton { Content = "版本与更新渠道…", HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Stretch };
+        updatesButton.Click += (_, _) => { d.Close(true); UpdatesClick(this, new RoutedEventArgs()); };
+        d.Fields.Children.Add(updatesButton);
+        d.Note("工作区：Ctrl+Shift+T 新建，Ctrl+Tab 切换；Alt+Shift++ / - 分屏，Alt+方向键切换窗格，Alt+Shift+方向键调整大小。Ctrl+Alt+↑/↓ 调整窗口透明度，Ctrl+Alt+0 恢复。F2 重命名，Esc 关闭弹窗。");
         d.Actions(async () =>
         {
             if(!double.TryParse(size.Text,System.Globalization.NumberStyles.Float,System.Globalization.CultureInfo.InvariantCulture,out var value) || !double.IsFinite(value) || value < 9 || value > 32) { throw new ArgumentException("字号范围为 9–32。"); }
@@ -141,7 +145,7 @@ public sealed partial class MainWindow
         var export = new AButton { Content = "导出配置到 JSON" };
         export.Click += async (_,_) => await Guard(async () =>
         {
-            var file = await StorageProvider.SaveFilePickerAsync(new FilePickerSaveOptions { Title = "导出配置", SuggestedFileName = "groupworkbench.json", DefaultExtension = "json" });
+            var file = await StorageProvider.SaveFilePickerAsync(new FilePickerSaveOptions { Title = "导出配置", SuggestedFileName = "termfold.json", DefaultExtension = "json" });
             if(file?.TryGetLocalPath() is {} path) { await _store.ExportAsync(path); Notice("配置已导出。"); d.Close(true); }
         });
         var import = new AButton { Content = "从 JSON 合并导入" };

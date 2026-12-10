@@ -44,12 +44,18 @@ static void CheckDataSmoke(string directory)
     Directory.CreateDirectory(directory);
     var storePath = Path.Combine(directory, "store");
     var store = new WorkbenchStore(storePath);
-    Check(new AppSettings().DefaultShell == "powershell" && store.LoadSettings().DefaultShell == "powershell", "PowerShell is the default shell");
+    var defaultShell = OperatingSystem.IsWindows() ? "powershell" : "bash";
+    Check(new AppSettings().DefaultShell == defaultShell && store.LoadSettings().DefaultShell == defaultShell, "Default shell matches the current operating system");
     store.SaveSettings(new AppSettings { DefaultShell = "cmd", TerminalBackground = "#123ABC", TerminalBackgroundOpacity = 42 });
     var customized = store.LoadSettings();
     Check(customized.DefaultShell == "cmd", "cmd is an accepted default shell");
     Check(customized.TerminalBackground == "#123ABC" && customized.TerminalBackgroundOpacity == 42, "terminal background color and opacity persist");
-    try { store.SaveSettings(new AppSettings { DefaultShell = "bash" }); throw new Exception("Invalid shell was accepted"); }
+    foreach (var unixShell in new[] { "bash", "sh" })
+    {
+        store.SaveSettings(new AppSettings { DefaultShell = unixShell });
+        Check(store.LoadSettings().DefaultShell == unixShell, unixShell + " shell settings persist");
+    }
+    try { store.SaveSettings(new AppSettings { DefaultShell = "unsupported-shell" }); throw new Exception("Invalid shell was accepted"); }
     catch (ArgumentException) { Check(true, "unsupported default shell is rejected"); }
     try { store.SaveSettings(new AppSettings { TerminalBackground = "red" }); throw new Exception("Invalid terminal color was accepted"); }
     catch (ArgumentException) { Check(true, "terminal background settings are validated"); }
@@ -85,7 +91,7 @@ static void CheckDataSmoke(string directory)
 static async Task<int> SmokeAsync(string[] args)
 {
     var root = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "../../../../../"));
-    var host = args.FirstOrDefault() ?? Path.Combine(root, "src/Workbench.SessionHost/bin/Debug/net10.0/Workbench.SessionHost.exe");
+    var host = args.FirstOrDefault() ?? Path.Combine(root, "src/Workbench.SessionHost/bin/" + (AppContext.BaseDirectory.Contains("Release") ? "Release" : "Debug") + "/net10.0/Workbench.SessionHost" + (OperatingSystem.IsWindows() ? ".exe" : ""));
     var temp = Path.Combine(Path.GetTempPath(), "workbench-smoke-" + Guid.NewGuid().ToString("N"));
     Directory.CreateDirectory(temp);
     var cwd = Path.Combine(temp, "cwd with spaces"); Directory.CreateDirectory(cwd);
@@ -132,6 +138,7 @@ static async Task<int> SmokeAsync(string[] args)
         await ExpectError(() => client.CreateAsync(spec with { Id = "bad-cwd", WorkingDirectory = Path.Combine(temp, "missing") }), "invalid cwd reports actionable error");
         await ExpectError(() => client.CreateAsync(spec with { Id = "bad-exe", Executable = "nonexistent-workbench-program-xyz.exe" }), "invalid executable reports spawn error");
         Check((await client.RenameAsync(created.Id, "Renamed")).Name == "Renamed", "rename round trips");
+        await CheckUnixExecutableResolutionAsync(client, cwd);
 
         await recording.StopAsync();
         // SupportsCancellableRead is a real guarantee: an idle pending read returns promptly and consumes no byte.
@@ -249,6 +256,52 @@ static async Task<int> SmokeAsync(string[] args)
         }
     }
 }
+static async Task CheckUnixExecutableResolutionAsync(SessionClient client, string cwd)
+{
+    if (OperatingSystem.IsWindows()) return;
+    var bin = Path.Combine(cwd, "unix bin with spaces");
+    Directory.CreateDirectory(bin);
+    const string program = "workbench-unix-path-fixture";
+    const string marker = "UNIX_EXECUTABLE_FIXTURE_OK";
+    var executable = Path.Combine(bin, program);
+    await File.WriteAllTextAsync(executable, "#!/bin/sh\nprintf '%s\\n' '" + marker + "'\nprintf 'FIXTURE_CWD=%s\\n' \"$PWD\"\nexit 23\n", new UTF8Encoding(false));
+    File.SetUnixFileMode(executable, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+    var spec = new LaunchSpec
+    {
+        Name = "Unix executable fixture", ProjectId = "unix-executable-fixture", Executable = program,
+        WorkingDirectory = cwd, Environment = new Dictionary<string, string> { ["PATH"] = bin }
+    };
+
+    async Task CheckLaunch(LaunchSpec launch, string message)
+    {
+        var session = await client.CreateAsync(launch);
+        using var connection = await client.AttachAsync(session.Id);
+        var recorder = new Recorder(connection.ReaderStream);
+        try
+        {
+            await recorder.Completion.WaitAsync(TimeSpan.FromSeconds(10));
+            Check(recorder.Text.Contains(marker) && recorder.Text.Contains("FIXTURE_CWD=" + cwd)
+                && connection.WaitForExit(1000) && connection.ExitCode == 23, message);
+        }
+        finally { await recorder.StopAsync(); }
+        connection.Dispose();
+        Check(await client.DeleteAsync(session.Id), message + " cleans up exited session");
+    }
+
+    await CheckLaunch(spec with { Id = "unix-custom-path" }, "Unix bare executable resolves launch PATH containing spaces and preserves cwd/output/exit");
+    await CheckLaunch(spec with { Id = "unix-relative-path", Executable = "./unix bin with spaces/" + program }, "Unix ./ executable resolves against launch cwd containing spaces");
+    await CheckLaunch(spec with { Id = "unix-relative-search-path", Environment = new Dictionary<string, string> { ["PATH"] = "./unix bin with spaces" } }, "Unix relative PATH entry resolves against launch cwd");
+    await CheckLaunch(spec with { Id = "unix-absolute-path", Executable = executable }, "Unix absolute executable path containing spaces launches");
+
+    var nonExecutable = Path.Combine(bin, "workbench-no-execute-fixture");
+    await File.WriteAllTextAsync(nonExecutable, "#!/bin/sh\nprintf 'SHOULD_NOT_RUN\\n'\n", new UTF8Encoding(false));
+    File.SetUnixFileMode(nonExecutable, UnixFileMode.UserRead | UnixFileMode.UserWrite);
+    await ExpectError(() => client.CreateAsync(spec with { Id = "unix-no-execute", Executable = Path.GetFileName(nonExecutable) }), "Unix non-executable PATH candidate reports host error before fork");
+    await ExpectError(() => client.CreateAsync(spec with { Id = "unix-relative-no-execute", Executable = "./unix bin with spaces/workbench-no-execute-fixture" }), "Unix non-executable ./ candidate reports host error before fork");
+    await ExpectError(() => client.CreateAsync(spec with { Id = "unix-relative-missing", Executable = "./unix bin with spaces/missing-executable" }), "Unix missing ./ executable reports host error before fork");
+    Check(!(await client.ListAsync()).Any(s => s.Id is "unix-no-execute" or "unix-relative-no-execute" or "unix-relative-missing"), "Unix executable preflight failures leave no session metadata");
+}
+
 static async Task CheckProtocolAsync()
 {
     var bytes = Enumerable.Range(0, 256).Select(i => (byte)i).ToArray();

@@ -65,7 +65,7 @@ internal sealed class Server(string pipeName, int replayLimit, HostLog log, stri
         try
         {
             if (!File.Exists(statePath)) return;
-            foreach (var info in System.Text.Json.JsonSerializer.Deserialize(File.ReadAllText(statePath), ProtocolJsonContext.TypeInfo<SessionInfo[]>()) ?? [])
+            foreach (var info in System.Text.Json.JsonSerializer.Deserialize(File.ReadAllText(statePath), ProtocolJsonContext.TypeInfo<List<SessionInfo>>()) ?? [])
                 _history[info.Id] = info with { State = "exited", Pid = 0, ExitCode = info.ExitCode ?? -1 };
         }
         catch (Exception ex) { log.Write($"state load: {ex.Message}"); }
@@ -78,7 +78,7 @@ internal sealed class Server(string pipeName, int replayLimit, HostLog log, stri
             {
                 var target = Path.GetFullPath(statePath);
                 Directory.CreateDirectory(Path.GetDirectoryName(target)!);
-                File.WriteAllText(target + ".tmp", System.Text.Json.JsonSerializer.Serialize(Snapshot(), ProtocolJsonContext.TypeInfo<SessionInfo[]>() ));
+                File.WriteAllText(target + ".tmp", System.Text.Json.JsonSerializer.Serialize(Snapshot().ToList(), ProtocolJsonContext.TypeInfo<List<SessionInfo>>()));
                 File.Move(target + ".tmp", target, overwrite: true);
             }
         }
@@ -250,15 +250,43 @@ internal sealed class Server(string pipeName, int replayLimit, HostLog log, stri
 
     private async Task<HostedSession> SpawnAsync(LaunchSpec spec)
     {
+        // Unix fork succeeds before exec reports a missing program. Resolve and check before creating a PTY
+        // so create/restart return an error rather than a misleading successful session.
+        var executable = OperatingSystem.IsWindows() ? spec.Executable : ResolveUnixExecutable(spec);
         // Porta.Pty's spawn executes native setup synchronously. Keep it off the accept/read continuation.
         var pty = await Task.Run(() => PtyProvider.SpawnAsync(new PtyOptions
         {
-            App = spec.Executable, CommandLine = spec.Arguments.ToArray(), Cwd = spec.WorkingDirectory,
+            App = executable, CommandLine = spec.Arguments.ToArray(), Cwd = spec.WorkingDirectory,
             Environment = new Dictionary<string, string>(spec.Environment, OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal),
             Cols = spec.Columns, Rows = spec.Rows, Name = "xterm-256color", UseAsyncIo = true, VerbatimCommandLine = false
         }, default));
         log.Write($"created {spec.Id} pid={pty.Pid} executable={spec.Executable}");
         return new HostedSession(spec, pty, replayLimit, log);
+    }
+
+    private static string ResolveUnixExecutable(LaunchSpec spec)
+    {
+        if (OperatingSystem.IsWindows()) return spec.Executable;
+        var cwd = Path.GetFullPath(spec.WorkingDirectory);
+        var hasSeparator = spec.Executable.Contains('/');
+        // An explicit empty PATH is meaningful: its empty entry searches the child's working directory.
+        // Missing PATH inherits the host, as do the other unspecified environment variables in Porta.Pty.
+        var path = spec.Environment.TryGetValue("PATH", out var suppliedPath)
+            ? suppliedPath : System.Environment.GetEnvironmentVariable("PATH") ?? "/usr/local/bin:/usr/bin:/bin";
+        var candidates = hasSeparator
+            ? new[] { Path.GetFullPath(spec.Executable, cwd) }
+            : path.Split(':').Select(entry => Path.GetFullPath(Path.Combine(entry, spec.Executable), cwd));
+        string? denied = null;
+        foreach (var candidate in candidates)
+        {
+            if (!File.Exists(candidate)) continue;
+            var mode = File.GetUnixFileMode(candidate);
+            if ((mode & (UnixFileMode.UserExecute | UnixFileMode.GroupExecute | UnixFileMode.OtherExecute)) != 0)
+                return candidate;
+            denied ??= candidate;
+        }
+        if (denied is not null) throw new UnauthorizedAccessException($"Executable '{denied}' has no execute permission.");
+        throw new FileNotFoundException($"Executable '{spec.Executable}' was not found in the launch working directory or PATH.", spec.Executable);
     }
 
     private static LaunchSpec Validate(LaunchSpec spec)

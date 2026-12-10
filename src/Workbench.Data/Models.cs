@@ -27,7 +27,7 @@ public sealed class AppSettings
 {
     public string Theme { get; set; } = "dark";
     public string ColorTheme { get; set; } = "workbench";
-    public string DefaultShell { get; set; } = "powershell";
+    public string DefaultShell { get; set; } = OperatingSystem.IsWindows() ? "powershell" : "bash";
     public double FontSize { get; set; } = 14;
     public string FontFamily { get; set; } = "Cascadia Mono";
     public string TerminalBackground { get; set; } = "theme";
@@ -48,13 +48,28 @@ public sealed class PaneNode
     public double Ratio { get; set; } = 0.5;
 }
 
+public sealed class WorkspacePaneState
+{
+    public string Id { get; set; } = Guid.NewGuid().ToString("N");
+    public string ProjectId { get; set; } = "";
+    public string Name { get; set; } = "工作区";
+    public string? SelectedSessionId { get; set; }
+    public string? SecondarySessionId { get; set; }
+    public string SplitOrientation { get; set; } = "vertical";
+    public PaneNode? Panes { get; set; }
+}
+
 public sealed class SavedLayout
 {
+    public List<WorkspacePaneState> WorkspaceTabs { get; set; } = new();
+    public string? SelectedWorkspaceId { get; set; }
+    public Dictionary<string, string> ActiveWorkspaceIds { get; set; } = new(StringComparer.Ordinal);
     public string? SelectedProjectId { get; set; }
     public string? SelectedSessionId { get; set; }
     public string SplitOrientation { get; set; } = "vertical";
     public string? SecondarySessionId { get; set; }
     public PaneNode? Panes { get; set; }
+    public Dictionary<string, WorkspacePaneState> Workspaces { get; set; } = new(StringComparer.Ordinal);
 }
 
 public sealed class ProjectLaunchPlan

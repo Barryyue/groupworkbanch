@@ -24,7 +24,7 @@ public sealed partial class MainWindow : Window
 {
     private readonly WorkbenchStore _store = new(Program.DataDirectory);
     private readonly SessionClient _client = new(Program.VerifyMode ? new SessionClientOptions {
-        PipeName = "groupworkbench-ui-verify-" + Environment.ProcessId,
+        PipeName = "termfold-ui-verify-" + Environment.ProcessId,
         LogPath = Path.Combine(Program.DataDirectory,"verification-host.log"),
         StatePath = Path.Combine(Program.DataDirectory,"verification-host-state.json") } : null);
     private List<ProjectProfile> _projects = [];
@@ -75,29 +75,14 @@ public sealed partial class MainWindow : Window
             _hostConnected = true;
             if (!Program.VerifyMode)
             {
-                // Always reopen into one live terminal; stale split trees or exited pane attachments
-                // must never trigger a resize against a dead PTY during the first layout pass.
                 _sessions = (await _client.ListAsync()).ToList();
-                var running = _sessions.Where(s => s.ProjectId == _layout.SelectedProjectId && s.State == "running").ToList();
-                var active = running.FirstOrDefault(s => s.Id == _layout.SelectedSessionId) ?? running.FirstOrDefault();
-                if (active is not null)
-                {
-                    _layout.Panes = PaneLayout.Single(active.Id);
-                    _layout.SelectedSessionId = active.Id;
-                    _layout.SecondarySessionId = null;
-                    SaveLayout();
-                }
-                else
-                {
-                    _layout.Panes = null;
-                    _layout.SelectedSessionId = null;
-                    _layout.SecondarySessionId = null;
-                    SaveLayout();
-                    await CreateShellAsync();
-                }
+                RestoreRunningWorkspaces();
+                RestoreWorkspaceSnapshot(_layout.SelectedProjectId!);
+                if (WorkspaceLayout.Current(_layout) is null) await CreateShellAsync();
             }
             await RefreshAsync();
             if(Program.VerifyMode) { await RunVerificationAsync(); }
+            await CheckForUpdatesAsync();
         }
         catch(Exception ex)
         {
@@ -172,15 +157,14 @@ public sealed partial class MainWindow : Window
             ToolTip.SetTip(row, p.Directory);
             row.Click += async (_, _) =>
             {
+                SaveWorkspaceSnapshot();
                 _layout.SelectedProjectId = p.Id;
                 _collapsedProjectIds.Remove(p.Id);
-                var next = children.FirstOrDefault(session => session.State == "running");
-                _layout.SelectedSessionId = next?.Id;
-                _layout.SecondarySessionId = null;
-                _layout.Panes = next is null ? null : PaneLayout.Single(next.Id);
+                RestoreWorkspaceSnapshot(p.Id);
                 SaveLayout(); RenderNavigation(); await RenderWorkspaceAsync();
                 await RefreshGitStatusAsync();
             };
+            row.ContextMenu = CreateProjectContextMenu(p);
             header.Children.Add(toggle); header.Children.Add(row); list.Children.Add(header);
 
             IEnumerable<SessionInfo> visibleChildren = string.IsNullOrEmpty(filter) && collapsed
@@ -201,23 +185,9 @@ public sealed partial class MainWindow : Window
         C<AButton>("ClearProjectFilterButton").IsVisible = filter.Length > 0;
         C<AButton>("AddFirstProjectButton").IsVisible = filter.Length == 0;
         var tabs = C<StackPanel>("SessionTabs"); tabs.Children.Clear();
-        foreach (var session in _sessions.Where(session => session.ProjectId == _layout.SelectedProjectId && session.State == "running"))
-        {
-            var activeTab = session.Id == _layout.SelectedSessionId;
-            var content = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto") };
-            var select = new Avalonia.Controls.Button { Content = $"●  {session.Name}", Classes = { "tab-select" }, FontSize = 12 };
-            select.Click += async (_, _) => await SelectSessionAsync(session);
-            var close = new Avalonia.Controls.Button { Content = "×", Classes = { "tab-close" }, FontSize = 13 };
-            ToolTip.SetTip(close, $"关闭终端「{session.Name}」并结束其进程");
-            close.Click += async (_, _) => await Guard(() => CloseSessionAsync(session.Id));
-            Grid.SetColumn(close, 1); content.Children.Add(select); content.Children.Add(close);
-            var tab = new Border { Classes = { "session-tab" }, CornerRadius = new CornerRadius(6, 6, 0, 0),
-                BorderThickness = new Thickness(1, 1, 1, 0), Margin = new Thickness(0, 0, 3, 0), Child = content };
-            if (activeTab) tab.Classes.Add("active");
-            tabs.Children.Add(tab);
-        }
+        RenderWorkspaceTabs(tabs);
         C<TextBlock>("ProjectTitle").Text = Project is {} project ? $"{project.Name}  /  工作空间" : "项目工作台";
-        Title = Session is {} titled ? $"{titled.Name} — GroupWorkbench" : "GroupWorkbench";
+        Title = Session is {} titled ? $"{titled.Name} — TermFold" : "TermFold";
         var statusText = C<TextBlock>("StatusText");
         statusText.Text = Session is {} active ? $"{active.WorkingDirectory}  ·  {active.Name}  ·  {(active.State == "running" ? $"PID {active.Pid}" : $"退出码 {active.ExitCode}")}" : Project?.Directory ?? "添加项目以开始";
         ToolTip.SetTip(statusText, statusText.Text);
@@ -264,7 +234,15 @@ public sealed partial class MainWindow : Window
         var opacity = double.IsFinite(_settings.TerminalBackgroundOpacity) ? Math.Clamp(_settings.TerminalBackgroundOpacity, 0, 100) / 100d : 1d;
         return new SolidColorBrush(Color.FromArgb((byte)Math.Round(opacity * 255), color.R, color.G, color.B));
     }
-    private void SaveLayout() => _store.SaveLayout(_layout);
+    private void SaveWorkspaceSnapshot() => WorkspaceLayout.Capture(_layout);
+    private void RestoreWorkspaceSnapshot(string projectId)
+    {
+        var active = _layout.ActiveWorkspaceIds.GetValueOrDefault(projectId);
+        var workspace = _layout.WorkspaceTabs.FirstOrDefault(w => w.ProjectId == projectId && w.Id == active)
+            ?? _layout.WorkspaceTabs.FirstOrDefault(w => w.ProjectId == projectId);
+        WorkspaceLayout.Select(_layout, workspace, projectId);
+    }
+    private void SaveLayout() { SaveWorkspaceSnapshot(); _store.SaveLayout(_layout); }
     private void Notice(string message, bool error = false)
     {
         C<TextBlock>("NoticeText").Text = message; C<TextBlock>("NoticeText").Foreground = error ? Brushes.IndianRed : ResourceBrush("Ink");
@@ -327,7 +305,7 @@ public sealed partial class MainWindow : Window
         var existing = _projects.FirstOrDefault(p => string.Equals(p.Directory,path,StringComparison.OrdinalIgnoreCase));
         var project = existing ?? new ProjectProfile { Id = Guid.NewGuid().ToString("N"), Name = Path.GetFileName(path.TrimEnd(Path.DirectorySeparatorChar)), Directory = path };
         if(existing is null) { _store.SaveProject(project); _projects.Add(project); }
-        _layout.SelectedProjectId = project.Id; _layout.SelectedSessionId = null; _layout.SecondarySessionId = null; _layout.Panes = null; SaveLayout();
+        SaveWorkspaceSnapshot(); RestoreWorkspaceSnapshot(project.Id); SaveLayout();
         RenderNavigation(); await RenderWorkspaceAsync();
         await RefreshGitStatusAsync();
     });
@@ -342,6 +320,8 @@ public sealed partial class MainWindow : Window
             NormalizePanes();
             var activeId = _layout.SelectedSessionId;
             var panes = _layout.Panes;
+            SaveWorkspaceSnapshot();
+            var owningWorkspace = WorkspaceLayout.Current(_layout);
             // Validate before starting a process so a rejected split leaves no orphan session.
             if(splitOrientation is not null && activeId is not null)
                 PaneLayout.Split(System.Text.Json.JsonSerializer.Deserialize(System.Text.Json.JsonSerializer.Serialize(panes, DesktopJsonContext.Instance.PaneNode), DesktopJsonContext.Instance.PaneNode), activeId, "new-pane", splitOrientation);
@@ -363,10 +343,12 @@ public sealed partial class MainWindow : Window
                 Executable = executable, Arguments = arguments, WorkingDirectory = project.Directory, Environment = environment });
             if(splitOrientation is not null && activeId is not null)
             {
+                SaveWorkspaceSnapshot();
+                WorkspaceLayout.Select(_layout, owningWorkspace, project.Id);
                 _layout.Panes = PaneLayout.Split(panes, activeId, session.Id, splitOrientation);
                 _layout.SplitOrientation = splitOrientation;
             }
-            else _layout.Panes = PaneLayout.Single(session.Id);
+            else BeginWorkspace(project.Id, session.Id, displayName);
             _layout.SelectedProjectId = project.Id; _layout.SelectedSessionId = session.Id;
             _sessions = (await _client.ListAsync()).ToList(); NormalizePanes();
             // Normalization may repair a stale imported selection; for a newly created pane,
@@ -401,8 +383,7 @@ public sealed partial class MainWindow : Window
             var environment = EnvironmentResolver.Resolve(_settings,preset,project,new ProjectLaunchPlan { Environment = FormDialog.ParseEnvironment(env.Text) });
             var session = await _client.CreateAsync(new LaunchSpec { Name = name.Text!.Trim(), ProjectId = project.Id,
                 Executable = executable.Text!.Trim(), Arguments = FormDialog.ParseArguments(arguments.Text), WorkingDirectory = cwd.Text!, Environment = environment });
-            _layout.SelectedSessionId = session.Id; _layout.SelectedProjectId = project.Id;
-            _layout.Panes = PaneLayout.Single(session.Id); _layout.SecondarySessionId = null; SaveLayout();
+            BeginWorkspace(project.Id, session.Id, name.Text!.Trim()); SaveLayout();
         }, "启动会话");
         if(await dialog.ShowDialog<bool>(this)) { _workspaceKey = ""; await RefreshAsync(); }
     }
@@ -509,9 +490,9 @@ public sealed partial class MainWindow : Window
     }
     private void SetupTray()
     {
-        var menu = new NativeMenu(); var open = new NativeMenuItem("打开 GroupWorkbench"); open.Click += (_,_) => { Show(); WindowState = WindowState.Normal; Activate(); };
+        var menu = new NativeMenu(); var open = new NativeMenuItem("打开 TermFold"); open.Click += (_,_) => { Show(); WindowState = WindowState.Normal; Activate(); };
         var quit = new NativeMenuItem("退出界面（后台会话继续）"); quit.Click += (_,_) => Quit(); menu.Items.Add(open); menu.Items.Add(quit);
-        _tray = new TrayIcon { ToolTipText = "GroupWorkbench · 终端工作台", Menu = menu };
+        _tray = new TrayIcon { ToolTipText = "TermFold · 终端工作台", Menu = menu };
         var iconPath = Path.Combine(AppContext.BaseDirectory,"Assets","app.ico"); if(File.Exists(iconPath)) { _tray.Icon = new WindowIcon(iconPath); Icon = new WindowIcon(iconPath); }
         _tray.Clicked += (_,_) => { Show(); Activate(); }; TrayIcon.SetIcons(Application.Current!,new TrayIcons{_tray});
     }
@@ -535,6 +516,10 @@ public sealed partial class MainWindow : Window
         { e.Handled = true; await Guard(OpenWorkspaceFolderAsync); return; }
         if(e.KeyModifiers == KeyModifiers.None && e.Key == Key.F2 && !C<TextBox>("SessionTitleEdit").IsVisible)
         { e.Handled = true; await Guard(RenameSelectedSessionAsync); return; }
+        if (e.KeyModifiers == (KeyModifiers.Alt | KeyModifiers.Shift) && e.Key is Key.Left or Key.Right or Key.Up or Key.Down)
+        { e.Handled = true; AdjustActiveSplit(e.Key); return; }
+        if (e.KeyModifiers == (KeyModifiers.Control | KeyModifiers.Alt) && e.Key is Key.Up or Key.Down or Key.D0)
+        { e.Handled = true; Opacity = e.Key == Key.D0 ? 1.0 : Math.Clamp(Opacity + (e.Key == Key.Up ? 0.05 : -0.05), 0.55, 1.0); return; }
         if(IsTerminalShortcut(e.Key,e.KeyModifiers))
         { e.Handled = true; await Guard(() => ExecuteTerminalShortcutAsync(e.Key,e.KeyModifiers)); return; }
         if(e.KeyModifiers == KeyModifiers.Control && Session is {} session && _terminals.TryGetValue(session.Id,out var term))
@@ -555,10 +540,9 @@ public sealed partial class MainWindow : Window
     }
     private async Task CycleSessionAsync(bool forward)
     {
-        var sessions = _sessions.Where(s => s.ProjectId == _layout.SelectedProjectId && s.State == "running").ToArray();
-        if(sessions.Length < 2) return;
-        var index = Array.FindIndex(sessions, s => s.Id == _layout.SelectedSessionId);
-        var next = (index + (forward ? 1 : -1) + sessions.Length) % sessions.Length;
-        await SelectSessionAsync(sessions[next]);
+        var workspaces = _layout.WorkspaceTabs.Where(w => w.ProjectId == _layout.SelectedProjectId).ToArray();
+        if (workspaces.Length < 2) return;
+        var index = Array.FindIndex(workspaces, w => w.Id == _layout.SelectedWorkspaceId);
+        await SelectWorkspaceAsync(workspaces[(index + (forward ? 1 : -1) + workspaces.Length) % workspaces.Length]);
     }
 }

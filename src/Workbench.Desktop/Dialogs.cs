@@ -1,6 +1,8 @@
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Layout;
+using Avalonia.Input;
+using Avalonia.Interactivity;
 using Avalonia.Media;
 using AButton = AtomUI.Desktop.Controls.Button;
 
@@ -13,9 +15,18 @@ internal sealed class FormDialog : Window
     public FormDialog(string title, double width = 560)
     {
         Title = title; Width = width; MaxHeight = 760; SizeToContent = SizeToContent.Height;
+        WindowDecorations = WindowDecorations.None;
+        AddHandler(KeyDownEvent, (_, e) => { if (e.Key == Key.Escape) { e.Handled = true; Close(false); } }, RoutingStrategies.Tunnel);
         CanResize = false; WindowStartupLocation = WindowStartupLocation.CenterOwner;
         var outer = new StackPanel { Margin = new Thickness(26), Spacing = 20 };
-        outer.Children.Add(new TextBlock { Text = title, FontSize = 21, FontWeight = FontWeight.SemiBold });
+        var header = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto") };
+        var heading = new TextBlock { Text = title, FontSize = 21, FontWeight = FontWeight.SemiBold, VerticalAlignment = VerticalAlignment.Center };
+        heading.PointerPressed += (_, e) => { if (e.GetCurrentPoint(this).Properties.IsLeftButtonPressed) BeginMoveDrag(e); };
+        var close = new AButton { Content = "×", Padding = new Thickness(10, 4) };
+        ToolTip.SetTip(close, "关闭 · Esc");
+        close.Click += (_, _) => Close(false);
+        Grid.SetColumn(close, 1); header.Children.Add(heading); header.Children.Add(close);
+        outer.Children.Add(header);
         outer.Children.Add(Fields); outer.Children.Add(_error);
         Content = new ScrollViewer { Content = outer, MaxHeight = 750 };
     }

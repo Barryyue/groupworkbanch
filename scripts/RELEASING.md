@@ -1,0 +1,27 @@
+# TermFold 发布与更新
+
+版本唯一来源为根目录 `version.json`。正式版本使用 `X.Y.Z`，预览版本使用 `X.Y.Z-preview.N`；提交的 tag 必须逐字等于 `v` 加版本号。`Directory.Build.props` 将其写入程序集版本信息，不依赖 git describe。PR 在 Windows 和 Ubuntu 执行构建、Data Verification、Session Smoke 与自包含发布。
+
+在审阅并提交版本变更后，维护者自行推送版本 tag，即触发 `release.yml`。工作流构建 Windows x64 Inno Setup 安装器、Linux x64 deb 与 tar.gz，每个包附带 SHA256；版本发布包含三个安装产物以及 JSON 清单。当前矩阵发布 x64，脚本保留 arm64 参数以供原生 ARM runner 扩展。
+
+```powershell
+./scripts/get-version.ps1
+./scripts/package.ps1 -Runtime win-x64
+./scripts/package.ps1 -Runtime linux-x64
+# 已有完整发布目录时，仅打包（须在对应操作系统运行）
+./scripts/package.ps1 -Runtime linux-x64 -SkipPublish
+# 自定义本机 Inno Setup 编译器
+./scripts/package.ps1 -Runtime win-x64 -InnoCompiler C:/Tools/InnoSetup/ISCC.exe
+```
+
+最终包统一输出到 `artifacts/releases/<version>/packages/`，不再写入旧的 `artifacts/packages/`。`create-channel-manifest.ps1` 默认读取同一版本目录；GitHub Actions 上传、下载、生成清单和发布步骤均遵循该路径。完整目录约定及每版内容见 [版本规划](../docs/roadmap.md)。
+
+例如当前版本输出到 `artifacts/releases/0.1.0-preview.1/packages/`。下一版先修改根目录 `version.json` 为 `0.1.0-preview.2`，构建后自然生成新目录；已交付版本保留，不用 `final`、`refresh`、`r2/r3` 命名新版本。版本号变更时由维护者确认交付范围，再生成包；本次归档不递增应用版本。
+
+Linux deb 内版本把 `-preview.N` 转为 `~preview.N`，符合 Debian 预览版早于正式版的排序。Linux portable tar 使用与 deb 相同的已修复执行权限目录。Windows 使用每用户安装路径，不自动运行安装器。
+
+更新清单分别固定在 GitHub Releases 的 `channel-stable/stable.json` 与 `channel-preview/preview.json` 资源。实际安装包 URL 始终指向不可混淆的 `vX.Y.Z` 版本发布。发布工作流串行执行，上传前读取现有通道版本，旧 tag 重跑仅发布版本资源，不回退通道。失败的通道读取会终止更新步骤；没有清单的初建通道支持重跑恢复。
+
+客户端从源生成 JSON 读取 schemaVersion=1 清单，验证 channel、SemVer、当前进程架构、GitHub 仓库路径、版本与文件名绑定、声明长度及 SHA256。检查超时 12 秒，下载超时 10 分钟，下载过程可取消。启动检查只提示，用户确认后下载，再次确认才通过系统默认方式打开安装包。切换 stable/preview 不降级；preview 通道只跟踪预览 tag。设置和已验证下载位于 `Program.DataDirectory`，遵从数据目录覆盖和验证模式隔离。
+
+接入：设置中的入口调用 `UpdatesClick`；窗口已显示后的初始化调用 `await CheckForUpdatesAsync()`。`Program.VerifyMode` 时跳过网络。`AppVersion.Current` 提供显示版本。`UpdateJsonContext` 单独管理更新 JSON，支持 NativeAOT，不要求修改数据模型或既有 JSON 上下文。

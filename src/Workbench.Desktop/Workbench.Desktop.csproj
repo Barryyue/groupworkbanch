@@ -8,7 +8,9 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <ApplicationManifest Condition="'$(OS)' == 'Windows_NT'">app.manifest</ApplicationManifest>
     <ApplicationIcon Condition="'$(OS)' == 'Windows_NT'">Assets/app.ico</ApplicationIcon>
-    <AssemblyName>GroupWorkbench</AssemblyName>
+    <AssemblyName>TermFold</AssemblyName>
+    <Product>TermFold</Product>
+    <Title>TermFold</Title>
     <AvaloniaUseCompiledBindingsByDefault>false</AvaloniaUseCompiledBindingsByDefault>
   </PropertyGroup>
   <ItemGroup>
@@ -17,13 +19,17 @@
     <PackageReference Include="Iciclecreek.Avalonia.Terminal" Version="4.2.1" />
     <PackageReference Include="CommunityToolkit.Mvvm" Version="8.4.0" />
     <PackageReference Include="Serilog.Sinks.File" Version="7.0.0" />
-    <ProjectReference Include="../../third_party/AtomUI/src/AtomUI.Desktop.Controls/AtomUI.Desktop.Controls.csproj" />
-    <ProjectReference Include="../../third_party/AtomUI/src/DesignLanguages/AntDesign/AtomUI.Desktop.Controls.Themes.AntDesign/AtomUI.Desktop.Controls.Themes.AntDesign.csproj" />
+    <PackageReference Include="AtomUI.Desktop.Controls" Version="6.3.3" />
+    <PackageReference Include="AtomUI.Desktop.Controls.Themes.AntDesign" Version="6.3.3" />
     <ProjectReference Include="../Workbench.Data/Workbench.Data.csproj" />
     <ProjectReference Include="../Workbench.Sessions/Workbench.Sessions.csproj" />
     <ProjectReference Include="../Workbench.SessionHost/Workbench.SessionHost.csproj" ReferenceOutputAssembly="false" />
   </ItemGroup>
-  <ItemGroup><Content Include="Assets/app.ico" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" /></ItemGroup>
+  <ItemGroup>
+    <Content Include="Assets/app.ico" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <AvaloniaResource Include="Assets/app.png" />
+    <Content Include="Assets/app.png" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+  </ItemGroup>
   <Target Name="CopySessionHost" AfterTargets="Build">
     <ItemGroup><HostFiles Include="../Workbench.SessionHost/bin/$(Configuration)/net10.0/*" /></ItemGroup>
     <Copy SourceFiles="@(HostFiles)" DestinationFolder="$(OutDir)host" SkipUnchangedFiles="true" />

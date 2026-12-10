@@ -3,14 +3,14 @@ using AtomUI.Desktop.Controls;
 using AtomUI.DesignLanguages.AntDesign;
 using AtomUI.Desktop.Controls.Themes.AntDesign;
 using Avalonia;
+using Microsoft.Data.Sqlite;
 using Serilog;
 
 namespace Workbench.Desktop;
 
 internal static class Program
 {
-    public static readonly string DataDirectory = Environment.GetEnvironmentVariable("GROUPWORKBENCH_DATA")
-        ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "GroupWorkbench");
+    public static readonly string DataDirectory = ResolveDataDirectory();
 
     public static bool VerifyMode { get; private set; }
     [STAThread]
@@ -25,11 +25,91 @@ internal static class Program
         finally { Log.CloseAndFlush(); }
     }
 
+    private static string ResolveDataDirectory()
+    {
+        // Explicit paths never trigger migration; keep existing automation compatible.
+        foreach (var name in new[] { "TERMFOLD_DATA", "GROUPWORKBENCH_DATA" })
+        {
+            var configured = Environment.GetEnvironmentVariable(name);
+            if (!string.IsNullOrWhiteSpace(configured)) return Path.GetFullPath(configured);
+        }
+
+        var local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+        var target = Path.Combine(local, "TermFold");
+        if (File.Exists(Path.Combine(target, "workbench.db"))) return target;
+
+        foreach (var legacyName in new[] { "GroupWorkbench", "Workbench" })
+        {
+            var legacy = Path.Combine(local, legacyName);
+            var sourceDatabase = Path.Combine(legacy, "workbench.db");
+            if (!File.Exists(sourceDatabase)) continue;
+            try
+            {
+                Directory.CreateDirectory(target);
+                CopyLegacyFiles(legacy, target);
+                // SQLite's backup API includes committed WAL pages even if an old host is running.
+                // Publish the database last so an interrupted copy is retried on the next launch.
+                var stagingDatabase = Path.Combine(target, "workbench.migration.db");
+                using (var source = new SqliteConnection(new SqliteConnectionStringBuilder
+                {
+                    DataSource = sourceDatabase, Mode = SqliteOpenMode.ReadOnly, Pooling = false
+                }.ToString()))
+                using (var destination = new SqliteConnection(new SqliteConnectionStringBuilder
+                {
+                    DataSource = stagingDatabase, Mode = SqliteOpenMode.ReadWriteCreate, Pooling = false
+                }.ToString()))
+                {
+                    source.Open();
+                    destination.Open();
+                    source.BackupDatabase(destination);
+                }
+                File.Move(stagingDatabase, Path.Combine(target, "workbench.db"), overwrite: false);
+                return target;
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or SqliteException)
+            {
+                // Preserve access to the original configuration if migration cannot finish.
+                Console.Error.WriteLine($"TermFold data migration deferred; using {legacy}: {ex.Message}");
+                return legacy;
+            }
+        }
+        return target;
+    }
+
+    private static void CopyLegacyFiles(string source, string destination)
+    {
+        foreach (var file in Directory.EnumerateFiles(source))
+        {
+            var name = Path.GetFileName(file);
+            if (name is "workbench.db" or "workbench.db-wal" or "workbench.db-shm" or "workbench.db-journal"
+                or "workbench.migration.db" or "workbench.migration.db-wal" or "workbench.migration.db-shm") continue;
+            var target = Path.Combine(destination, name);
+            if (!File.Exists(target)) File.Copy(file, target, overwrite: false);
+        }
+        foreach (var directory in Directory.EnumerateDirectories(source))
+        {
+            // Avoid following junctions/symlinks outside the user's application data.
+            if ((File.GetAttributes(directory) & FileAttributes.ReparsePoint) != 0) continue;
+            var target = Path.Combine(destination, Path.GetFileName(directory));
+            Directory.CreateDirectory(target);
+            CopyLegacyFiles(directory, target);
+        }
+    }
+
+    // WSLg exposes Wayland but may lack the xdg-shell version Avalonia 12 requires.
+    // Use its X11 bridge by default; respect an explicit backend chosen by the user.
+    private static AtomUIWindowingPlatform WindowingPlatform =>
+        OperatingSystem.IsLinux()
+        && !string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("WSL_DISTRO_NAME"))
+        && !string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("DISPLAY"))
+        && string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("ATOMUI_WINDOWING_PLATFORM"))
+            ? AtomUIWindowingPlatform.X11 : AtomUIWindowingPlatform.Auto;
+
     public static AppBuilder BuildAvaloniaApp() => AppBuilder.Configure<App>()
-        .UseAtomUIPlatformDetect().WithAtomUIDefaultOptions()
+        .UseAtomUIPlatformDetect(WindowingPlatform).WithAtomUIDefaultOptions()
         .UseAtomUI(builder =>
         {
-            builder.WithApplicationId("GroupWorkbench");
+            builder.WithApplicationId("TermFold");
             builder.UseDesktopControls();
             builder.UseAntDesign(ant => ant.WithDefaultTheme(AntDesignThemes.DaybreakBlue).AddDesktopControls());
             builder.WithInitialDesignLanguage<AntDesignLanguage>();

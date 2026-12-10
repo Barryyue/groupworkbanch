@@ -15,7 +15,7 @@ internal static class AppThemeCatalog
 {
     public static IReadOnlyList<AppThemePreset> Presets { get; } =
     [
-        new("workbench", "GroupWorkbench",
+        new("workbench", "TermFold",
             new("#11151B", "#191E26", "#222A36", "#2B3442", "#DEE5EF", "#8995A7", "#719DFF"),
             new("#FAFBFD", "#F1F3F7", "#E5EAF2", "#D5DBE5", "#1D2838", "#647188", "#356FE0")),
         new("vscode", "VS Code",

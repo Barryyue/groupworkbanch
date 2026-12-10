@@ -71,8 +71,12 @@ public sealed class WorkbenchStore
 
     public static IReadOnlyList<ToolProfile> CreateDefaultTools() => new List<ToolProfile>
     {
-        new() { Id = "powershell", Name = "PowerShell", Executable = "pwsh", Color = "#5391FE", Arguments = new() { "-NoLogo" } },
-        new() { Id = "cmd", Name = "CMD", Executable = "cmd", Color = "#B7BEC8" },
+        OperatingSystem.IsWindows()
+            ? new() { Id = "powershell", Name = "PowerShell", Executable = "pwsh", Color = "#5391FE", Arguments = new() { "-NoLogo" } }
+            : new() { Id = "bash", Name = "Bash", Executable = "bash", Color = "#5391FE" },
+        OperatingSystem.IsWindows()
+            ? new() { Id = "cmd", Name = "CMD", Executable = "cmd", Color = "#B7BEC8" }
+            : new() { Id = "sh", Name = "Shell", Executable = "sh", Color = "#B7BEC8" },
         new() { Id = "claude", Name = "Claude Code", Executable = "claude", Color = "#D69576" },
         new() { Id = "codex", Name = "Codex", Executable = "codex", Color = "#74C6A4" },
         new() { Id = "custom", Name = "Custom", Executable = "", Color = "#AC8BE8" }
@@ -90,7 +94,8 @@ public sealed class WorkbenchStore
         var removedSessions = ReadAll<SessionMetadata>(db, tx, "session").Where(s => s.ProjectId == id).Select(s => s.Id).ToHashSet();
         foreach (var sessionId in removedSessions) Remove(db, tx, "session", sessionId);
         var layout = ReadOne<SavedLayout>(db, tx, "layout") ?? new();
-        if (layout.SelectedProjectId == id) layout.SelectedProjectId = null;
+        WorkspaceLayout.Migrate(layout);
+        WorkspaceLayout.RemoveProject(layout, id);
         if (layout.SelectedSessionId is not null && removedSessions.Contains(layout.SelectedSessionId)) layout.SelectedSessionId = null;
         if (layout.SecondarySessionId is not null && removedSessions.Contains(layout.SecondarySessionId)) layout.SecondarySessionId = null;
         if (layout.Panes is not null)
@@ -103,7 +108,7 @@ public sealed class WorkbenchStore
     public void DeleteTool(string id) => Delete("tool", id);
     public AppSettings LoadSettings() => Load<AppSettings>("settings").SingleOrDefault() ?? new();
     public void SaveSettings(AppSettings settings) { Validate(settings); Save("settings", "default", settings); }
-    public SavedLayout LoadLayout() => Load<SavedLayout>("layout").SingleOrDefault() ?? new();
+    public SavedLayout LoadLayout() { var layout = Load<SavedLayout>("layout").SingleOrDefault() ?? new(); WorkspaceLayout.Migrate(layout); return layout; }
     public void SaveLayout(SavedLayout layout) { Validate(layout); Save("layout", "default", layout); }
     public IReadOnlyList<ProjectLaunchPlan> LoadLaunchPlans(string? projectId = null) => Load<ProjectLaunchPlan>("plan").Where(p => projectId is null || p.ProjectId == projectId).ToList();
     public void SaveLaunchPlan(ProjectLaunchPlan plan) { Validate(plan); Save("plan", plan.Id, plan); }
@@ -122,6 +127,8 @@ public sealed class WorkbenchStore
         using var tx = db.BeginTransaction();
         Remove(db, tx, "session", id);
         var layout = ReadOne<SavedLayout>(db, tx, "layout") ?? new();
+        WorkspaceLayout.Migrate(layout);
+        WorkspaceLayout.RemoveSession(layout, id);
         if (layout.SelectedSessionId == id) layout.SelectedSessionId = null;
         if (layout.SecondarySessionId == id) layout.SecondarySessionId = null;
         if (layout.Panes is not null)
@@ -269,7 +276,7 @@ public sealed class WorkbenchStore
     private static void Validate(AppSettings value)
     {
         ArgumentNullException.ThrowIfNull(value);
-        if (value.DefaultShell is not ("powershell" or "cmd")) throw new ArgumentException("DefaultShell must be powershell or cmd.");
+        if (value.DefaultShell is not ("powershell" or "cmd" or "bash" or "sh")) throw new ArgumentException("DefaultShell must be powershell, cmd, bash or sh.");
         if (value.Theme is not ("dark" or "light")) throw new ArgumentException("Theme must be dark or light.");
         if (!double.IsFinite(value.FontSize) || value.FontSize <= 0) throw new ArgumentException("FontSize must be positive and finite.");
         if (!double.IsFinite(value.TerminalBackgroundOpacity) || value.TerminalBackgroundOpacity is < 0 or > 100) throw new ArgumentException("TerminalBackgroundOpacity must be between 0 and 100.");
@@ -282,6 +289,21 @@ public sealed class WorkbenchStore
         ArgumentNullException.ThrowIfNull(value);
         if (value.SplitOrientation is not ("vertical" or "horizontal")) throw new ArgumentException("SplitOrientation must be vertical or horizontal.");
         ValidatePaneTree(value.Panes);
+        ArgumentNullException.ThrowIfNull(value.WorkspaceTabs);
+        ArgumentNullException.ThrowIfNull(value.Workspaces);
+        ArgumentNullException.ThrowIfNull(value.ActiveWorkspaceIds);
+        var workspaceIds = new HashSet<string>(StringComparer.Ordinal);
+        var ownedSessions = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var workspace in value.WorkspaceTabs)
+        {
+            RequireId(workspace.Id); RequireId(workspace.ProjectId);
+            if (!workspaceIds.Add(workspace.Id)) throw new ArgumentException("Duplicate workspace ID.");
+            if (workspace.SplitOrientation is not ("vertical" or "horizontal")) throw new ArgumentException("Invalid workspace orientation.");
+            ValidatePaneTree(workspace.Panes);
+            foreach (var session in PaneLayout.SessionIds(workspace.Panes))
+                if (!ownedSessions.Add(session)) throw new ArgumentException("A session may belong to only one workspace.");
+        }
+        foreach (var state in value.Workspaces.Values) ValidatePaneTree(state.Panes);
     }
     private static void ValidatePaneTree(PaneNode? root)
     {
