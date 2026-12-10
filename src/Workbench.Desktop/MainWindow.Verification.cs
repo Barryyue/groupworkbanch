@@ -244,6 +244,21 @@ public sealed partial class MainWindow
                 if (opaquePixel is { R: 0, G: 0, B: 0 } || delta < 8)
                     throw new Exception($"Backdrop did not reach the composited desktop: opaque={opaquePixel}, translucent={translucentPixel}, delta={delta}.");
                 checks.Add("Composited desktop shows the translucent/acrylic terminal backdrop");
+            _settings.TerminalBackground = "theme"; _settings.TerminalBackgroundOpacity = 60; await ApplyThemeAsync();
+            await ExecuteShortcutAsync("terminal.opacity-up");
+            if (Math.Abs(_settings.TerminalBackgroundOpacity - 70) > 0.01
+                || _terminals[a.Id].Background is not SolidColorBrush upBrush || upBrush.Color.A is < 176 or > 181)
+                throw new Exception($"Live opacity shortcut did not apply (value {_settings.TerminalBackgroundOpacity}, alpha {(_terminals[a.Id].Background as SolidColorBrush)?.Color.A}).");
+            await ExecuteShortcutAsync("terminal.opacity-down");
+            await ExecuteShortcutAsync("terminal.opacity-down");
+            if (Math.Abs(_settings.TerminalBackgroundOpacity - 50) > 0.01
+                || Math.Abs(_store.LoadSettings().TerminalBackgroundOpacity - 50) > 0.01)
+                throw new Exception("Live opacity shortcut did not persist the new value.");
+            await ExecuteShortcutAsync("terminal.opacity-reset");
+            if (Math.Abs(_settings.TerminalBackgroundOpacity - 100) > 0.01
+                || _terminals[a.Id].Background is not SolidColorBrush resetBrush || resetBrush.Color.A != 255)
+                throw new Exception("Live opacity reset did not restore an opaque terminal.");
+            checks.Add("Terminal background opacity changes live by shortcut without restarting");
                 _settings.TerminalBackgroundOpacity = 0; await ApplyThemeAsync();
             }
             _settings.TerminalBackground = "theme"; _settings.TerminalBackgroundOpacity = 0; await ApplyThemeAsync();

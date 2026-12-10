@@ -752,9 +752,20 @@ public sealed partial class MainWindow : Window
         if (ShortcutMap.Commands.FirstOrDefault(command => ShortcutMatches(command.Id, e.Key, e.KeyModifiers)) is { } matched)
         { e.Handled = true; await Guard(() => ExecuteShortcutAsync(matched.Id)); return; }
     }
+    /// <summary>Adjusts the terminal background opacity live; the window already owns a transparent surface.</summary>
+    internal async Task ChangeTerminalOpacity(int delta, bool reset = false)
+    {
+        _settings.TerminalBackgroundOpacity = reset
+            ? 100
+            : Math.Clamp(_settings.TerminalBackgroundOpacity + delta, 0, 100);
+        _store.SaveSettings(_settings);
+        await ApplyThemeAsync();
+        Notice($"终端背景不透明度 {_settings.TerminalBackgroundOpacity:0}%");
+    }
+
     private bool IsAlwaysAvailableShortcut(Key key, KeyModifiers modifiers) =>
         ShortcutMap.Commands.FirstOrDefault(command => ShortcutMatches(command.Id, key, modifiers))?.Id
-            is "terminal.zoom-in" or "terminal.zoom-out" or "terminal.zoom-reset" or "window.opacity-up" or "window.opacity-down" or "window.opacity-reset";
+            is "terminal.zoom-in" or "terminal.zoom-out" or "terminal.zoom-reset" or "window.opacity-up" or "window.opacity-down" or "window.opacity-reset" or "terminal.opacity-up" or "terminal.opacity-down" or "terminal.opacity-reset";
     internal async Task ExecuteShortcutAsync(string id)
     {
         switch (id)
@@ -785,6 +796,9 @@ public sealed partial class MainWindow : Window
             case "window.opacity-up": Opacity = Math.Clamp(Opacity + 0.05, 0.55, 1.0); break;
             case "window.opacity-down": Opacity = Math.Clamp(Opacity - 0.05, 0.55, 1.0); break;
             case "window.opacity-reset": Opacity = 1.0; break;
+            case "terminal.opacity-up": await ChangeTerminalOpacity(10); break;
+            case "terminal.opacity-down": await ChangeTerminalOpacity(-10); break;
+            case "terminal.opacity-reset": await ChangeTerminalOpacity(0, reset: true); break;
         }
     }
     private async Task CycleSessionAsync(bool forward)

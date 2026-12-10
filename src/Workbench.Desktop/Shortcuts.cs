@@ -42,7 +42,10 @@ internal static class ShortcutMap
         new("terminal.zoom-reset", "重置终端字号", Key.D0, KeyModifiers.Control),
         new("window.opacity-up", "提高窗口不透明度", Key.Up, KeyModifiers.Control | KeyModifiers.Alt),
         new("window.opacity-down", "降低窗口不透明度", Key.Down, KeyModifiers.Control | KeyModifiers.Alt),
-        new("window.opacity-reset", "恢复窗口不透明度", Key.D0, KeyModifiers.Control | KeyModifiers.Alt)
+        new("window.opacity-reset", "恢复窗口不透明度", Key.D0, KeyModifiers.Control | KeyModifiers.Alt),
+        new("terminal.opacity-up", "提高终端背景不透明度", Key.OemPlus, KeyModifiers.Control | KeyModifiers.Alt),
+        new("terminal.opacity-down", "降低终端背景不透明度", Key.OemMinus, KeyModifiers.Control | KeyModifiers.Alt),
+        new("terminal.opacity-reset", "恢复终端背景不透明度", Key.D0, KeyModifiers.Control | KeyModifiers.Alt | KeyModifiers.Shift)
     ];
 
     /// <summary>Resolves overrides on top of the defaults; unusable overrides fall back silently.</summary>

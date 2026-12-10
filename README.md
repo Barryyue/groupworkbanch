@@ -72,7 +72,7 @@ A new terminal (`Ctrl+Shift+T` or the command palette) always becomes another pa
 - `Ctrl+Tab`: cycle workspaces.
 - `Ctrl+Shift+T` / `Ctrl+Shift+N`: new terminal in the current workspace / new workspace.
 - `Alt+Shift+Arrow`: resize the closest split along that axis.
-- `Ctrl+Alt+Up/Down`: increase/decrease window opacity; `Ctrl+Alt+0` resets it.
+- `Ctrl+Alt+Up/Down`: increase/decrease window opacity; `Ctrl+Alt+0` resets it.\n- `Ctrl+Alt++/-`: increase/decrease terminal background opacity live; `Ctrl+Alt+Shift+0` restores 100%.
 - `Esc`: close a dialog.
 
 ## Installers and updates
