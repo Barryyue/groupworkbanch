@@ -9,7 +9,7 @@
         <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="7" VerticalAlignment="Center">
           <TextBlock Name="ProjectTitle" Text="项目工作台" VerticalAlignment="Center" Classes="muted" FontSize="12.5"/>
           <TextBlock Text="/" Classes="muted" VerticalAlignment="Center" FontSize="12.5"/>
-          <Button Name="WorkspaceTitleButton" Classes="title-action" Content="工作区" Click="BeginWorkspaceTitleEditClick" ToolTip.Tip="重命名当前工作区 · F2"/>
+          <Button Name="WorkspaceTitleButton" Classes="title-action" Content="工作区" Click="BeginWorkspaceTitleEditClick" ToolTip.Tip="重命名当前工作区 · Shift+F2"/>
           <TextBox Name="WorkspaceTitleEdit" IsVisible="False" MinWidth="180" MaxWidth="320" KeyDown="WorkspaceTitleEditKeyDown" LostFocus="WorkspaceTitleEditLostFocus"/>
         </StackPanel>
         <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="2" VerticalAlignment="Center">
@@ -30,12 +30,12 @@
           <Grid Margin="14,10,8,6">
             <Grid Name="SidebarHeader" ColumnDefinitions="*,Auto,Auto" Margin="0,0,0,0">
               <TextBlock Text="工作目录" Classes="eyebrow" VerticalAlignment="Center"/>
-              <Button Grid.Column="1" Classes="title-icon" Click="FilterToggleClick" ToolTip.Tip="筛选项目或会话 · Ctrl+F"><Path Data="M8.5,2 A6.5,6.5 0 1 1 8.5,15 A6.5,6.5 0 1 1 8.5,2 M13.2,13.2 L18,18"/></Button>
+              <Button Grid.Column="1" Classes="title-icon" Click="FilterToggleClick" ToolTip.Tip="筛选项目或会话 · Ctrl+F" AutomationProperties.Name="搜索项目"><Path Data="M8.5,2 A6.5,6.5 0 1 1 8.5,15 A6.5,6.5 0 1 1 8.5,2 M13.2,13.2 L18,18"/></Button>
               <Button Grid.Column="2" Classes="title-icon" Click="AddProjectClick" ToolTip.Tip="添加项目目录 · Ctrl+O" AutomationProperties.Name="添加项目目录"><Path Data="M2,3.5 H10 L12,6 H17 V16 H2 Z M9.5,8.5 V13.5 M7,11 H12"/></Button>
             </Grid>
             <Grid Name="SidebarSearch" ColumnDefinitions="*,Auto" IsVisible="False">
-              <TextBox Name="ProjectFilter" Classes="project-filter" PlaceholderText="筛选项目或会话… Enter/Esc 完成" TextChanged="FilterChanged" KeyDown="FilterKeyDown"/>
-              <Button Grid.Column="1" Classes="status-icon" Click="CloseFilterClick" ToolTip.Tip="关闭搜索 · Esc"><Path Data="M1.5,1.5 L8.5,8.5 M8.5,1.5 L1.5,8.5" Width="10" Height="10"/></Button>
+              <TextBox Name="ProjectFilter" Classes="project-filter" AutomationProperties.Name="筛选项目或会话" PlaceholderText="筛选项目或会话… Enter/Esc 完成" TextChanged="FilterChanged" KeyDown="FilterKeyDown"/>
+              <Button Grid.Column="1" Classes="status-icon" Click="CloseFilterClick" ToolTip.Tip="关闭搜索 · Esc" AutomationProperties.Name="关闭搜索"><Path Data="M1.5,1.5 L8.5,8.5 M8.5,1.5 L1.5,8.5" Width="10" Height="10"/></Button>
             </Grid>
           </Grid>
           <Grid Grid.Row="1">
@@ -64,15 +64,15 @@
         </Grid>
         <Border Grid.Row="1" Name="NoticeBorder" IsVisible="False" Background="{DynamicResource Raised}" BorderBrush="{DynamicResource Line}" BorderThickness="0,1,0,0" Padding="14,10">
           <Grid ColumnDefinitions="*,Auto,Auto">
-            <TextBlock Name="NoticeText" TextWrapping="Wrap" VerticalAlignment="Center" FontSize="12"/>
+            <TextBlock Name="NoticeText" TextWrapping="Wrap" VerticalAlignment="Center" FontSize="12" AutomationProperties.LiveSetting="Polite"/>
             <Button Grid.Column="1" Name="NoticeActionButton" Classes="flat" IsVisible="False" Margin="12,0,8,0" Padding="12,3" FontSize="12" HorizontalAlignment="Right" HorizontalContentAlignment="Center"/>
-            <Button Grid.Column="2" Classes="status-icon" Click="DismissClick" ToolTip.Tip="关闭提示"><Path Data="M1.5,1.5 L8.5,8.5 M8.5,1.5 L1.5,8.5" Width="9" Height="9"/></Button>
+            <Button Grid.Column="2" Classes="status-icon" Click="DismissClick" ToolTip.Tip="关闭提示" AutomationProperties.Name="关闭提示"><Path Data="M1.5,1.5 L8.5,8.5 M8.5,1.5 L1.5,8.5" Width="9" Height="9"/></Button>
           </Grid>
         </Border>
       </Grid>
       <Border Grid.Column="3" Name="Inspector" Width="300" IsVisible="False" Classes="pane" BorderThickness="1,0,0,0">
         <ScrollViewer><StackPanel Margin="20" Spacing="15">
-          <Grid ColumnDefinitions="*,Auto"><TextBlock Text="会话详情" FontSize="14" FontWeight="SemiBold" VerticalAlignment="Center"/><Button Grid.Column="1" Classes="title-icon" Click="InspectorClick" ToolTip.Tip="关闭详情"><Path Data="M1.5,1.5 L8.5,8.5 M8.5,1.5 L1.5,8.5" Width="10" Height="10"/></Button></Grid>
+          <Grid ColumnDefinitions="*,Auto"><TextBlock Text="会话详情" FontSize="14" FontWeight="SemiBold" VerticalAlignment="Center"/><Button Grid.Column="1" Classes="title-icon" Click="InspectorClick" ToolTip.Tip="关闭详情" AutomationProperties.Name="关闭详情"><Path Data="M1.5,1.5 L8.5,8.5 M8.5,1.5 L1.5,8.5" Width="10" Height="10"/></Button></Grid>
           <TextBlock Text="环境与进程" Classes="eyebrow" Margin="0,6,0,0"/>
           <TextBlock Name="SessionDetails" Text="选择一个会话" TextWrapping="Wrap" LineHeight="23" Classes="muted" FontSize="12"/>
           <Button Content="检查启动环境" Classes="flat" Click="DiagnoseClick"/>

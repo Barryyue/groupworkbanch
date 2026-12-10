@@ -1,6 +1,7 @@
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Layout;
+using Avalonia.LogicalTree;
 using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Media;
@@ -14,11 +15,24 @@ internal sealed class FormDialog : Window
     private readonly TextBlock _error = new() { Foreground = Brushes.IndianRed, TextWrapping = TextWrapping.Wrap, IsVisible = false };
     private readonly StackPanel _actions = new() { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Spacing = 10 };
     private readonly Border _actionBar;
+    /// <summary>Lets a child dialog consume Escape (for example while recording a shortcut).</summary>
+    internal Func<bool>? EscapeHook;
     public FormDialog(string title, double width = 560)
     {
         Title = title; Width = width; MaxHeight = 760; SizeToContent = SizeToContent.Height;
         WindowDecorations = WindowDecorations.None;
-        AddHandler(KeyDownEvent, (_, e) => { if (e.Key == Key.Escape) { e.Handled = true; Close(false); } }, RoutingStrategies.Tunnel);
+        AddHandler(KeyDownEvent, (_, e) =>
+        {
+            if (e.Key != Key.Escape) return;
+            e.Handled = true;
+            if (EscapeHook?.Invoke() == true) return;
+            Close(false);
+        }, RoutingStrategies.Tunnel);
+        Opened += (_, _) =>
+        {
+            var firstInput = this.GetLogicalDescendants().OfType<TextBox>().FirstOrDefault();
+            firstInput?.Focus();
+        };
         CanResize = false; WindowStartupLocation = WindowStartupLocation.CenterOwner;
         Background = Brushes.Transparent;
         TransparencyLevelHint = [WindowTransparencyLevel.Transparent];
@@ -85,7 +99,7 @@ internal sealed class FormDialog : Window
         var cancel = new Button { Content = "取消", Classes = { "flat" }, HorizontalAlignment = HorizontalAlignment.Right,
             HorizontalContentAlignment = HorizontalAlignment.Center, Padding = new Thickness(16, 6) };
         cancel.Click += (_, _) => Close(false);
-        var ok = new Button { Content = label, Classes = { "accent" }, HorizontalAlignment = HorizontalAlignment.Right };
+        var ok = new Button { Content = label, Classes = { "accent" }, HorizontalAlignment = HorizontalAlignment.Right, IsDefault = true };
         ok.Click += async (_, _) => { ok.IsEnabled = false; try { await save(); Close(true); } catch(Exception ex) { _error.Text = ex.Message; _error.IsVisible = true; } finally { ok.IsEnabled = true; } };
         _actions.Children.Add(cancel); _actions.Children.Add(ok);
         _actionBar.IsVisible = true;

@@ -11,7 +11,7 @@ internal sealed class HostedSession
     private readonly IPtyConnection _pty;
     private readonly int _replayLimit;
     private readonly int _pid;
-    private readonly Queue<OutputFrame> _replay = new();
+    private readonly LinkedList<OutputFrame> _replay = new();
     private readonly SemaphoreSlim _inputGate = new(1);
     private readonly HostLog _log;
     private readonly Action _changed;
@@ -147,48 +147,55 @@ internal sealed class HostedSession
                 {
                     var frame = new OutputFrame(_offset, buffer.AsSpan(0, read).ToArray());
                     _offset += read;
-                    _replay.Enqueue(frame);
+                    _replay.AddLast(frame);
                     _replayBytes += read;
                     while (_replayBytes > _replayLimit && _replay.Count > 0)
                     {
-                        var first = _replay.Dequeue();
+                        var first = _replay.First!.Value;
                         var excess = _replayBytes - _replayLimit;
-                        if (first.Data.Length <= excess) _replayBytes -= first.Data.Length;
+                        if (first.Data.Length <= excess)
+                        {
+                            _replay.RemoveFirst();
+                            _replayBytes -= first.Data.Length;
+                        }
                         else
                         {
                             // Preserve the exact bounded suffix, even when the boundary splits UTF-8/escape bytes.
-                            var tail = new OutputFrame(first.Offset + excess, first.Data[excess..]);
-                            var rest = _replay.ToArray();
-                            _replay.Clear(); _replay.Enqueue(tail);
-                            foreach (var item in rest) _replay.Enqueue(item);
+                            // LinkedList keeps this O(1) instead of rebuilding the whole queue per frame.
+                            _replay.RemoveFirst();
+                            _replay.AddFirst(new OutputFrame(first.Offset + excess, first.Data[excess..]));
                             _replayBytes -= excess;
                         }
-                    }
-                    if (reported.Directory is not null) Launch = Launch with { WorkingDirectory = reported.Directory };
+                    }                    if (reported.Directory is not null) Launch = Launch with { WorkingDirectory = reported.Directory };
                     if (reported.Title is not null) _oscTitle = reported.Title;
                     if (reported.Directory is not null || reported.Title is not null) _changed();
-                    PublishLocked(Message.Create(null, "output", frame));
+                    if (_subscriber is not null) PublishLocked(Message.Create(null, "output", frame));
                 }
             }
         }
         catch (Exception ex) { _log.Write($"PTY reader {Launch.Id}: {ex}"); }
         finally
         {
-            // EOF is not itself exit. Reap before announcing exit; all queued output precedes this marker.
-            while (!_pty.WaitForExit(0)) await Task.Delay(20);
-            lock (_gate)
+            // EOF is not itself exit. Reap with a deadline: a detached grandchild may keep the PTY
+            // slave open forever, and the session must still become "exited" instead of staying running.
+            try
             {
-                _exitCode = _pty.ExitCode;
-                _exitSignal = _pty.ExitSignal;
-                PublishLocked(Message.Create(null, "exit", new ExitFrame(_exitCode.Value, _exitSignal)));
+                var deadline = System.Diagnostics.Stopwatch.StartNew();
+                while (!_pty.WaitForExit(0) && deadline.Elapsed < TimeSpan.FromSeconds(5)) await Task.Delay(20);
+                var reaped = _pty.WaitForExit(0);
+                lock (_gate)
+                {
+                    _exitCode = reaped ? _pty.ExitCode : -1;
+                    _exitSignal = reaped ? _pty.ExitSignal : 0;
+                    if (_subscriber is not null) PublishLocked(Message.Create(null, "exit", new ExitFrame(_exitCode.Value, _exitSignal)));
+                }
+                _changed();
+                _log.Write($"exited {Launch.Id} code={_exitCode} signal={_exitSignal} reaped={reaped}");
             }
-            _changed();
-            _log.Write($"exited {Launch.Id} code={_exitCode} signal={_exitSignal}");
-            // History/replay survive without retaining native process, job and pipe handles indefinitely.
-            _pty.Dispose();
+            catch (Exception ex) { _log.Write($"exited {Launch.Id} reap failed: {ex.Message}"); }
+            finally { try { _pty.Dispose(); } catch (Exception ex) { _log.Write($"pty dispose {Launch.Id}: {ex.Message}"); } }
         }
     }
-
     private void PublishLocked(Message message)
     {
         if (_subscriber is not null && !_subscriber.Enqueue(message))

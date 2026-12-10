@@ -14,11 +14,19 @@ internal static class Program
     {
         string Option(string key, string fallback) { var i = Array.IndexOf(args, key); return i >= 0 && i + 1 < args.Length ? args[i + 1] : fallback; }
         var pipe = Option("--pipe", Wire.DefaultPipeName);
-        var log = new HostLog(Option("--log", Wire.DefaultLogPath), bool.Parse(Option("--log-enabled", "true")));
-        var replay = int.Parse(Option("--replay-bytes", "1048576"));
-        if (!bool.Parse(Option("--replay-enabled", "true"))) replay = 0;
-        if (replay is < 0 or > 1048576) throw new ArgumentOutOfRangeException(nameof(replay));
-        var hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(pipe)));
+        var logEnabled = !bool.TryParse(Option("--log-enabled", "true"), out var parsedLogEnabled) || parsedLogEnabled;
+        var log = new HostLog(Option("--log", Wire.DefaultLogPath), logEnabled);
+        if (!int.TryParse(Option("--replay-bytes", "1048576"), out var replay) || replay is < 0 or > 1048576)
+        {
+            log.Write("invalid --replay-bytes; expected 0..1048576");
+            return 2;
+        }
+        if (!bool.TryParse(Option("--replay-enabled", "true"), out var replayEnabled))
+        {
+            log.Write("invalid --replay-enabled; expected true or false");
+            return 2;
+        }
+        if (!replayEnabled) replay = 0;        var hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(pipe)));
         using var mutex = new Mutex(true, "Workbench.SessionHost." + hash, out var owned);
         if (!owned) return 0;
         try
@@ -60,6 +68,7 @@ internal sealed class Server(string pipeName, int replayLimit, HostLog log, stri
     private readonly SemaphoreSlim _management = new(1);
     private readonly object _stateGate = new();
     private readonly CancellationTokenSource _stopping = new();
+    private readonly ConcurrentDictionary<string, byte> _restarting = new(StringComparer.Ordinal);
     private long _revision;
     private long _savedRevision;
     private void MarkDirty() => Interlocked.Increment(ref _revision);
@@ -72,9 +81,20 @@ internal sealed class Server(string pipeName, int replayLimit, HostLog log, stri
         {
             if (!File.Exists(statePath)) return;
             foreach (var info in System.Text.Json.JsonSerializer.Deserialize(File.ReadAllText(statePath), ProtocolJsonContext.TypeInfo<List<SessionInfo>>()) ?? [])
-                _history[info.Id] = info with { State = "exited", Pid = 0, ExitCode = info.ExitCode ?? -1, RestoredFromState = true };
-        }
-        catch (Exception ex) { log.Write($"state load: {ex.Message}"); }
+            {
+                // Older builds persisted the full inherited environment. Drop entries that still match
+                // this process so tokens/PATH from an old state file do not survive an upgrade.
+                var processEnvironment = System.Environment.GetEnvironmentVariables();
+                var kept = info.Launch.Environment
+                    .Where(pair => !(processEnvironment[pair.Key] is string inherited && inherited == pair.Value))
+                    .ToDictionary(pair => pair.Key, pair => pair.Value);
+                _history[info.Id] = info with
+                {
+                    State = "exited", Pid = 0, ExitCode = info.ExitCode ?? -1, RestoredFromState = true,
+                    Launch = info.Launch with { Environment = kept }
+                };
+            }
+        }catch (Exception ex) { log.Write($"state load: {ex.Message}"); }
     }
     private void SaveState()
     {
@@ -141,7 +161,9 @@ internal sealed class Server(string pipeName, int replayLimit, HostLog log, stri
                         if (string.IsNullOrEmpty(request.Id)) throw new InvalidDataException("Requests require an id");
                         if (request.Action == "attach")
                         {
-                            var session = Get(request.Get<SessionId>().Id);
+                            var attachId = request.Get<SessionId>().Id;
+                            if (_restarting.ContainsKey(attachId)) throw new InvalidOperationException("Session is restarting; retry shortly");
+                            var session = Get(attachId);
                             var (result, subscription) = session.Attach();
                             try
                             {
@@ -238,6 +260,7 @@ internal sealed class Server(string pipeName, int replayLimit, HostLog log, stri
                 case "delete":
                 {
                     var id = request.Get<SessionId>().Id;
+                    if (_restarting.ContainsKey(id)) throw new InvalidOperationException("Session is restarting; retry shortly");
                     if (_sessions.TryGetValue(id, out var old))
                     {
                         if (old.Info.State == "running") throw new InvalidOperationException("A running session cannot be deleted.");
@@ -258,15 +281,19 @@ internal sealed class Server(string pipeName, int replayLimit, HostLog log, stri
                 case "restart":
                 {
                     var id = request.Get<SessionId>().Id;
-                    _sessions.TryGetValue(id, out var old);
-                    var spec = old?.Info.Launch ?? (_history.TryGetValue(id, out var historic) ? historic.Launch : throw new KeyNotFoundException($"Session '{id}' does not exist"));
-                    if (old is not null) await old.StopAsync();
-                    // Keep the exited original visible if spawn fails, with an actionable error response.
-                    var replacement = await SpawnAsync(Validate(spec));
-                    _sessions[id] = replacement;
-                    _history.TryRemove(id, out _);
-                    if (old is not null) await old.ReleaseAsync();
-                    return replacement.Info;
+                    _restarting[id] = 0;
+                    try
+                    {
+                        _sessions.TryGetValue(id, out var old);
+                        var spec = old?.Info.Launch ?? (_history.TryGetValue(id, out var historic) ? historic.Launch : throw new KeyNotFoundException($"Session '{id}' does not exist"));
+                        if (old is not null) await old.StopAsync();
+                        var replacement = await SpawnAsync(Validate(spec));
+                        _sessions[id] = replacement;
+                        _history.TryRemove(id, out _);
+                        if (old is not null) await old.ReleaseAsync();
+                        return replacement.Info;
+                    }
+                    finally { _restarting.TryRemove(id, out _); }
                 }
                 default: throw new InvalidOperationException($"Unknown action '{request.Action}'");
             }

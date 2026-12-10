@@ -98,18 +98,17 @@ public sealed partial class MainWindow
 
     private async Task RestartSessionAsync(string id)
     {
+        if (_sessions.Any(s => s.Id == id && s.State == "running")
+            && !await ConfirmAsync("重启终端", "重启将结束当前进程，并按保存的启动配置重新运行。")) return;
         await _createLock.WaitAsync();
         await _refreshGate.WaitAsync();
         try
         {
-            if (_sessions.Any(s => s.Id == id && s.State == "running")
-                && !await ConfirmAsync("重启终端", "重启将结束当前进程，并按保存的启动配置重新运行。")) return;
             await RestartSessionCoreAsync(id);
             RenderNavigation(); await RenderWorkspaceAsync();
         }
         finally { _refreshGate.Release(); _createLock.Release(); }
     }
-
     private async Task RestartWorkspaceAsync(WorkspacePaneState workspace)
     {
         var ids = PaneLayout.SessionIds(workspace.Panes).ToArray();

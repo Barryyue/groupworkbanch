@@ -212,7 +212,6 @@ public sealed partial class MainWindow
             border.ContextMenu = menu;
             menuButton.Click += (_, _) => { ActivatePane(id); menu.Open(border); };
             border.AddHandler(PointerPressedEvent, (_, _) => ActivatePane(id), RoutingStrategies.Tunnel);
-            content.AddHandler(PointerPressedEvent, (_, _) => ActivatePane(id), RoutingStrategies.Tunnel);
             border.AddHandler(GotFocusEvent, (_, _) => ActivatePane(id), RoutingStrategies.Bubble);
             return border;
         }

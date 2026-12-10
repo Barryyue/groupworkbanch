@@ -71,20 +71,24 @@ public sealed partial class MainWindow
             var bg = (terminalBackground.Text ?? "theme").Trim();
             if(bg.Equals("theme",StringComparison.OrdinalIgnoreCase)) bg = "theme";
             if(bg != "theme" && !System.Text.RegularExpressions.Regex.IsMatch(bg,@"^#[0-9A-Fa-f]{6}$")) { throw new ArgumentException("终端背景色请使用 theme 或 #RRGGBB。"); }
-            var updated = new AppSettings
-            {
-                Theme = theme.SelectedIndex == 1 ? "light" : "dark",
-                ColorTheme = AppThemeCatalog.Presets[Math.Clamp(colorTheme.SelectedIndex, 0, AppThemeCatalog.Presets.Count - 1)].Id,
-                DefaultShell = shellChoices[Math.Clamp(shell.SelectedIndex, 0, shellChoices.Length - 1)].ToLowerInvariant(),
-                FontFamily = font.Text ?? "Cascadia Mono", FontSize = value, TerminalBackground = bg, TerminalBackgroundOpacity = opacity,
-                CloseToTray = tray.IsChecked == true, ReplayEnabled = replay.IsChecked == true,
-                CloseOnExit = exitModes[Math.Clamp(closeOnExit.SelectedIndex, 0, 2)], RestoreOnHostRestart = restoreModes[Math.Clamp(restore.SelectedIndex, 0, 2)],
-                ConfirmCloseRunningSessions = confirmClose.IsChecked == true,
-                ShowSidebarTerminals = sidebarTerminals.IsChecked == true,
-                BackdropMaterial = backdropModes[Math.Clamp(backdrop.SelectedIndex, 0, backdropModes.Length - 1)],
-                LogEnabled = logging.IsChecked == true, GlobalProxy = proxy.Text?.Trim() ?? "",
-                GlobalEnvironment = FormDialog.ParseEnvironment(env.Text)
-            };
+            // Clone the current settings so fields this dialog does not edit (shortcuts, sidebar
+            // width/collapsed, and future additions) survive a save instead of being reset.
+            var updated = System.Text.Json.JsonSerializer.Deserialize(
+                System.Text.Json.JsonSerializer.Serialize(_settings, DesktopJsonContext.Instance.AppSettings),
+                DesktopJsonContext.Instance.AppSettings)!;
+            updated.Theme = theme.SelectedIndex == 1 ? "light" : "dark";
+            updated.ColorTheme = AppThemeCatalog.Presets[Math.Clamp(colorTheme.SelectedIndex, 0, AppThemeCatalog.Presets.Count - 1)].Id;
+            updated.DefaultShell = shellChoices[Math.Clamp(shell.SelectedIndex, 0, shellChoices.Length - 1)].ToLowerInvariant();
+            updated.FontFamily = font.Text ?? "Cascadia Mono"; updated.FontSize = value;
+            updated.TerminalBackground = bg; updated.TerminalBackgroundOpacity = opacity;
+            updated.CloseToTray = tray.IsChecked == true; updated.ReplayEnabled = replay.IsChecked == true;
+            updated.CloseOnExit = exitModes[Math.Clamp(closeOnExit.SelectedIndex, 0, 2)];
+            updated.RestoreOnHostRestart = restoreModes[Math.Clamp(restore.SelectedIndex, 0, 2)];
+            updated.ConfirmCloseRunningSessions = confirmClose.IsChecked == true;
+            updated.ShowSidebarTerminals = sidebarTerminals.IsChecked == true;
+            updated.BackdropMaterial = backdropModes[Math.Clamp(backdrop.SelectedIndex, 0, backdropModes.Length - 1)];
+            updated.LogEnabled = logging.IsChecked == true; updated.GlobalProxy = proxy.Text?.Trim() ?? "";
+            updated.GlobalEnvironment = FormDialog.ParseEnvironment(env.Text);
             _store.SaveSettings(updated); _settings = updated; RefreshShortcuts(); await ApplyThemeAsync(); RenderNavigation();
         }, "保存", () =>
         {
@@ -111,14 +115,10 @@ public sealed partial class MainWindow
         var remove = new Button { Content = "移除项目", Classes = { "flat" }, HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Left };
         remove.Click += async (_,_) => await Guard(async () =>
         {
-            if(await ConfirmAsync("移除项目","移除项目配置后，目录文件和已有后台进程仍保留。"))
+            if(await ConfirmAsync("移除项目","将结束该项目所有工作区的终端进程，目录文件保留。"))
             {
-                _store.DeleteProject(project.Id);
-                _projects.Remove(project);
-                _layout.SelectedProjectId = _projects.FirstOrDefault()?.Id;
-                _layout.SelectedSessionId = null; _layout.SecondarySessionId = null; _layout.Panes = null;
-                SaveLayout(); d.Close(true); RenderNavigation(); await RenderWorkspaceAsync();
-                await RefreshGitStatusAsync(force: true);
+                d.Close(true);
+                await RemoveProjectFromListAsync(project);
             }
         });
         d.Fields.Children.Add(remove);

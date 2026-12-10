@@ -190,8 +190,12 @@ public sealed class WorkbenchStore
         foreach (var tool in snapshot.Tools) { cancellationToken.ThrowIfCancellationRequested(); Put(db, tx, "tool", tool.Id, tool); }
         foreach (var plan in snapshot.LaunchPlans) { cancellationToken.ThrowIfCancellationRequested(); Put(db, tx, "plan", plan.Id, plan); }
         foreach (var session in snapshot.Sessions) { cancellationToken.ThrowIfCancellationRequested(); Put(db, tx, "session", session.Id, session); }
-        Put(db, tx, "settings", "default", snapshot.Settings);
-        Put(db, tx, "layout", "default", snapshot.Layout);
+        // A merge import must not silently replace global settings or the current workspace layout.
+        if (replace)
+        {
+            Put(db, tx, "settings", "default", snapshot.Settings);
+            Put(db, tx, "layout", "default", snapshot.Layout);
+        }
         cancellationToken.ThrowIfCancellationRequested();
         tx.Commit();
         return new(snapshot.Projects.Count, snapshot.Tools.Count, snapshot.LaunchPlans.Count, snapshot.Sessions.Count, replace);

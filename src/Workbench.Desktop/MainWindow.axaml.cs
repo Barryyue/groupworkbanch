@@ -31,6 +31,7 @@ public sealed partial class MainWindow : Window
     private SavedLayout _layout = new();
     private readonly Dictionary<string, TerminalControl> _terminals = [];
     private readonly Dictionary<string, Porta.Pty.IPtyConnection> _connections = [];
+    private readonly HashSet<string> _attachedTerminals = new(StringComparer.Ordinal);
     private readonly HashSet<string> _reportedConnectionErrors = [];
     private readonly DispatcherTimer _timer = new() { Interval = TimeSpan.FromSeconds(3) };
     private readonly DispatcherTimer _gitTimer = new() { Interval = TimeSpan.FromSeconds(15) };
@@ -70,8 +71,8 @@ public sealed partial class MainWindow : Window
             if (args.Property == WindowStateProperty)
                 Avalonia.Threading.Dispatcher.UIThread.Post(() => ApplyWindowsBackdrop(_settings.TerminalBackgroundOpacity < 99.5), Avalonia.Threading.DispatcherPriority.Background);
         };
-        _timer.Tick += async (_, _) => await RefreshAsync();
-        _gitTimer.Tick += async (_, _) => await RefreshGitStatusAsync();
+        _timer.Tick += async (_, _) => { try { await RefreshAsync(); } catch (Exception ex) { Log.Error(ex, "refresh tick failed"); } };
+        _gitTimer.Tick += async (_, _) => { try { await RefreshGitStatusAsync(); } catch (Exception ex) { Log.Error(ex, "git tick failed"); } };
     }
     private async Task InitializeAsync()
     {
@@ -133,8 +134,18 @@ public sealed partial class MainWindow : Window
             foreach (var id in exitedIds)
             {
                 CloseExitedPane(id);
-                await _client.DeleteAsync(id);
-                _sessions.RemoveAll(session => session.Id == id);
+                // One failed delete (for example a session that restarted concurrently) must not
+                // abort the whole refresh and be reported as a host disconnection.
+                try
+                {
+                    await _client.DeleteAsync(id);
+                    _sessions.RemoveAll(session => session.Id == id);
+                }
+                catch (Exception ex)
+                {
+                    Log.Warning(ex, "delete exited session {SessionId} failed", id);
+                    _pendingExitedPanes.Add(id);
+                }
             }
             _pendingExitedPanes.Clear();
             var changed = previous.Count != _sessions.Count || _sessions.Any(s => !previous.TryGetValue(s.Id, out var old)
@@ -162,7 +173,11 @@ public sealed partial class MainWindow : Window
             Log.Warning(ex, "Refresh failed");
         }
         finally { _refreshGate.Release(); }
-        if (updateHostWhenIdle) await RestartIdleHostAsync();
+        if (updateHostWhenIdle)
+        {
+            try { await RestartIdleHostAsync(); }
+            catch (Exception ex) { Log.Warning(ex, "deferred host update failed"); Notice("后台切换失败：" + ex.Message, true); }
+        }
     }
     private void RenderNavigation()
     {
@@ -173,6 +188,7 @@ public sealed partial class MainWindow : Window
         foreach (var p in _projects.OrderByDescending(p => p.IsFavorite))
         {
             var children = _sessions.Where(s => s.ProjectId == p.Id).ToList();
+            var childrenById = children.ToDictionary(c => c.Id, StringComparer.Ordinal);
             var projectMatches = p.Name.Contains(filter, StringComparison.OrdinalIgnoreCase);
             var matchingSessions = children.Where(s => s.Name.Contains(filter, StringComparison.OrdinalIgnoreCase)).ToList();
             if (!projectMatches && matchingSessions.Count == 0) continue;
@@ -210,7 +226,7 @@ public sealed partial class MainWindow : Window
                     var paneIds = PaneLayout.SessionIds(workspace.Panes).Where(id => children.Any(c => c.Id == id)).ToList();
                     foreach (var id in paneIds) ownedIds.Add(id);
                     var matchingIds = projectMatches ? paneIds
-                        : paneIds.Where(id => children.First(c => c.Id == id).Name.Contains(filter, StringComparison.OrdinalIgnoreCase)).ToList();
+                        : paneIds.Where(id => childrenById[id].Name.Contains(filter, StringComparison.OrdinalIgnoreCase)).ToList();
                     var workspaceMatches = projectMatches || workspace.Name.Contains(filter, StringComparison.OrdinalIgnoreCase);
                     if (!workspaceMatches && matchingIds.Count == 0) continue;
 
@@ -269,7 +285,7 @@ public sealed partial class MainWindow : Window
 
                     foreach (var id in _settings.ShowSidebarTerminals && !collapsedWorkspace ? matchingIds : [])
                     {
-                        var session = children.First(c => c.Id == id);
+                        var session = childrenById[id];
                         var sessionText = new TextBlock { Text = $"{(session.State == "running" ? "●" : "○")}  {session.Name}", TextTrimming = TextTrimming.CharacterEllipsis };
                         var sessionButton = new Avalonia.Controls.Button { Content = sessionText, Margin = new Thickness(44, 0, 0, 0), Classes = { "nav" }, FontSize = 11.5, Padding = new Thickness(6, 5) };
                         if (session.Id == _layout.SelectedSessionId) sessionButton.Classes.Add("active");
@@ -327,7 +343,9 @@ public sealed partial class MainWindow : Window
         try
         {
             var connection = await _client.AttachAsync(session.Id);
-            _connections[session.Id] = connection; term.AttachedToVisualTree += (_, _) => term.AttachConnection(connection);
+            _connections[session.Id] = connection;
+            // Terminal controls are reused across re-renders; attach the pipe exactly once.
+            if (_attachedTerminals.Add(session.Id)) term.AttachedToVisualTree += (_, _) => term.AttachConnection(connection);
         }
         catch { _terminals.Remove(session.Id); throw; }
         return term;
@@ -440,15 +458,6 @@ public sealed partial class MainWindow : Window
         var name = Path.GetFileName(trimmed);
         return string.IsNullOrWhiteSpace(name) ? project.Name : name;
     }
-    private void UnusedTitleAnchor()
-    {
-        if (this.FindControl<Avalonia.Controls.Shapes.Path>("MaximizeWindowIcon") is { } maxIcon)
-            maxIcon.Data = StreamGeometry.Parse(MaximizeGlyph(WindowState == WindowState.Maximized));
-        if (this.FindControl<Button>("MaximizeWindowButton") is { } maxButton)
-            ToolTip.SetTip(maxButton, WindowState == WindowState.Maximized ? "向下还原" : "最大化");
-        if (this.FindControl<Button>("CloseWindowButton") is { } closeButton)
-            ToolTip.SetTip(closeButton, _settings.CloseToTray ? "收起到托盘（后台会话继续）" : "退出界面（后台会话继续）");
-    }
     internal static string MaximizeGlyph(bool maximized) => maximized
         ? "M3.5,1.5 H8.5 V6.5 H3.5 Z M1.5,3.5 H6.5 V8.5 H1.5 Z"
         : "M1.5,1.5 H8.5 V8.5 H1.5 Z";
@@ -519,8 +528,11 @@ public sealed partial class MainWindow : Window
             var arguments = launch.Arguments.ToList();
             if (Program.VerifyMode && shellName == "powershell" && !arguments.Contains("-NoProfile")) arguments.Add("-NoProfile");
             var displayName = preset.Name;
+            // Persist and stream only explicit overrides: the inherited process environment can contain
+            // tokens and proxies and must not land in the host state file or every list response.
+            var overrides = EnvironmentResolver.Resolve(_settings, preset, project, includeProcessEnvironment: false);
             var session = await _client.CreateAsync(new LaunchSpec { Name = displayName, ProjectId = project.Id,
-                Executable = executable, Arguments = arguments, WorkingDirectory = launch.WorkingDirectory, Environment = launch.Environment });
+                Executable = executable, Arguments = arguments, WorkingDirectory = launch.WorkingDirectory, Environment = overrides });
             if(orientation is not null && activeId is not null)
             {
                 SaveWorkspaceSnapshot();
@@ -560,7 +572,7 @@ public sealed partial class MainWindow : Window
             if(string.IsNullOrWhiteSpace(name.Text) || string.IsNullOrWhiteSpace(executable.Text)) { throw new ArgumentException("请填写会话名称和程序。"); }
             if (!Directory.Exists(cwd.Text)) { throw new DirectoryNotFoundException("工作目录不存在。"); }
             var preset = tool.SelectedIndex >= 0 ? _tools[tool.SelectedIndex] : null;
-            var environment = EnvironmentResolver.Resolve(_settings,preset,project,new ProjectLaunchPlan { Environment = FormDialog.ParseEnvironment(env.Text) });
+            var environment = EnvironmentResolver.Resolve(_settings,preset,project,new ProjectLaunchPlan { Environment = FormDialog.ParseEnvironment(env.Text) }, includeProcessEnvironment: false);
             var session = await _client.CreateAsync(new LaunchSpec { Name = name.Text!.Trim(), ProjectId = project.Id,
                 Executable = executable.Text!.Trim(), Arguments = FormDialog.ParseArguments(arguments.Text), WorkingDirectory = cwd.Text!, Environment = environment });
             AttachSessionToWorkspace(project.Id, session.Id, name.Text!.Trim()); SaveLayout();
@@ -607,6 +619,7 @@ public sealed partial class MainWindow : Window
     private void ReleaseTerminal(string id)
     {
         if(_terminalHosts.Remove(id, out var host) && _terminals.TryGetValue(id, out var attached)) host.Children.Remove(attached);
+        _attachedTerminals.Remove(id);
         if(_terminals.Remove(id,out var terminal)) terminal.DetachConnection();
         _reportedConnectionErrors.Remove(id);
         if(_connections.Remove(id,out var connection)) connection.Dispose();
@@ -646,22 +659,18 @@ public sealed partial class MainWindow : Window
         updated.Theme = updated.Theme == "dark" ? "light" : "dark";
         _store.SaveSettings(updated); _settings = updated; RefreshShortcuts(); await ApplyThemeAsync();
     });
-    private async Task ApplyThemeAsync()
+    /// <summary>
+    /// Applies only the terminal surface and backdrop; used by the live opacity shortcuts so they do not
+    /// re-run the AtomUI theme manager (colors, fonts and pane borders stay on the full path).
+    /// </summary>
+    private void ApplyTerminalSurface(bool translucent)
     {
-        var dark = _settings.Theme != "light";
-        var palette = AppThemeCatalog.Resolve(_settings.ColorTheme, dark);
-        Application.Current!.RequestedThemeVariant = dark ? ThemeVariant.Dark : ThemeVariant.Light;
-        // A translucent terminal only becomes visible when the surface behind it reaches the desktop.
-        // Windows supports a transparent top-level window; other platforms keep an opaque fallback.
-        var translucent = _settings.TerminalBackgroundOpacity < 99.5;
         if (translucent && OperatingSystem.IsWindows() && _settings.BackdropMaterial != "off")
         {
-            // Windows Terminal style: the system composes a blurred backdrop and the translucent
-            // terminal background tints it. Hints are ordered as a capability fallback chain.
-            // The hint is fixed at construction time; only the painted surface and accent policy change.
             TransparencyBackgroundFallback = ResourceBrush("Canvas");
             Background = Brushes.Transparent;
-            Application.Current.Resources["TerminalSurface"] = Brushes.Transparent;            Avalonia.Threading.Dispatcher.UIThread.Post(() =>
+            Application.Current!.Resources["TerminalSurface"] = Brushes.Transparent;
+            Avalonia.Threading.Dispatcher.UIThread.Post(() =>
             {
                 ApplyWindowsBackdrop(translucent: true);
                 if (_backdropChecked) return;
@@ -674,15 +683,29 @@ public sealed partial class MainWindow : Window
         {
             TransparencyBackgroundFallback = ResourceBrush("Canvas");
             Background = ResourceBrush("Canvas");
-            Application.Current.Resources["TerminalSurface"] = ResourceBrush("Surface");
+            Application.Current!.Resources["TerminalSurface"] = ResourceBrush("Surface");
             Avalonia.Threading.Dispatcher.UIThread.Post(() => ApplyWindowsBackdrop(translucent: false), Avalonia.Threading.DispatcherPriority.Background);
         }
+        foreach (var terminal in _terminals.Values)
+        {
+            terminal.Background = TerminalBackgroundBrush();
+            terminal.Foreground = ResourceBrush("Ink");
+            terminal.FontFamily = new FontFamily(_settings.FontFamily);
+            terminal.FontSize = _settings.FontSize;
+        }
+        UpdatePaneHighlights();
+    }
+
+    private async Task ApplyThemeAsync()
+    {
+        var dark = _settings.Theme != "light";
+        var palette = AppThemeCatalog.Resolve(_settings.ColorTheme, dark);
+        Application.Current!.RequestedThemeVariant = dark ? ThemeVariant.Dark : ThemeVariant.Light;
         var colors = new[]{palette.Canvas,palette.Surface,palette.Raised,palette.Line,palette.Ink,palette.Muted,palette.Accent};
         var keys = new[]{"Canvas","Surface","Raised","Line","Ink","Muted","Accent"};
         for(var i=0;i<keys.Length;i++) { Application.Current.Resources[keys[i]] = new SolidColorBrush(Color.Parse(colors[i])); }
-        foreach(var terminal in _terminals.Values) { terminal.Background = TerminalBackgroundBrush(); terminal.Foreground = ResourceBrush("Ink"); terminal.FontFamily = new FontFamily(_settings.FontFamily); terminal.FontSize = _settings.FontSize; }
-        // Pane borders capture brush instances when built; refresh them so a theme switch cannot keep the old palette.
-        UpdatePaneHighlights();
+        ApplyTerminalSurface(_settings.TerminalBackgroundOpacity < 99.5);
+
         try
         {
             var manager = Application.Current.GetThemeManager();
@@ -701,26 +724,40 @@ public sealed partial class MainWindow : Window
     {
         var menu = new NativeMenu();
         var open = new NativeMenuItem("打开 TermFold");
-        open.Click += (_,_) => { Show(); WindowState = WindowState.Normal; Activate(); };
+        open.Click += (_,_) => { Show(); WindowState = WindowState.Normal; Activate(); SetPolling(true); };
         var newWorkspace = new NativeMenuItem("新建工作区");
-        newWorkspace.Click += (_,_) => Avalonia.Threading.Dispatcher.UIThread.Post(async () => { Show(); Activate(); await Guard(NewWorkspaceAsync); });
+        newWorkspace.Click += (_,_) => Avalonia.Threading.Dispatcher.UIThread.Post(async () => { Show(); Activate(); SetPolling(true); await Guard(NewWorkspaceAsync); });
         var restartHost = new NativeMenuItem("重启后台");
-        restartHost.Click += (_,_) => Avalonia.Threading.Dispatcher.UIThread.Post(async () => { Show(); Activate(); await Guard(RestartIdleHostAsync); });
+        restartHost.Click += (_,_) => Avalonia.Threading.Dispatcher.UIThread.Post(async () => { Show(); Activate(); SetPolling(true); await Guard(RestartIdleHostAsync); });
         var settingsItem = new NativeMenuItem("设置");
-        settingsItem.Click += (_,_) => Avalonia.Threading.Dispatcher.UIThread.Post(() => { Show(); Activate(); SettingsClick(this, new RoutedEventArgs()); });
+        settingsItem.Click += (_,_) => Avalonia.Threading.Dispatcher.UIThread.Post(() => { Show(); Activate(); SetPolling(true); SettingsClick(this, new RoutedEventArgs()); });
         var quit = new NativeMenuItem("退出界面（后台会话继续）");
         quit.Click += (_,_) => Quit();
         menu.Items.Add(open); menu.Items.Add(newWorkspace); menu.Items.Add(restartHost); menu.Items.Add(settingsItem); menu.Items.Add(new NativeMenuItemSeparator()); menu.Items.Add(quit);
         _tray = new TrayIcon { ToolTipText = "TermFold · 终端工作台", Menu = menu };
         var iconPath = Path.Combine(AppContext.BaseDirectory,"Assets","app.ico"); if(File.Exists(iconPath)) { _tray.Icon = new WindowIcon(iconPath); Icon = new WindowIcon(iconPath); }
-        _tray.Clicked += (_,_) => { Show(); Activate(); }; TrayIcon.SetIcons(Application.Current!,new TrayIcons{_tray});
+        _tray.Clicked += (_,_) => { Show(); Activate(); SetPolling(true); }; TrayIcon.SetIcons(Application.Current!,new TrayIcons{_tray});
     }
     private void OnClosing(object? s,WindowClosingEventArgs e)
     {
-        if(!_quitting && _settings.CloseToTray && _tray?.Icon is not null) { e.Cancel = true; Hide(); return; }
+        if(!_quitting && _settings.CloseToTray && _tray?.Icon is not null) { e.Cancel = true; Hide(); SetPolling(false); return; }
         _quitting = true; _timer.Stop(); _gitTimer.Stop(); SaveLayout();
         foreach(var id in _terminals.Keys.ToList()) { ReleaseTerminal(id); }
         _client.Dispose(); _tray?.Dispose();
+    }
+    /// <summary>Stops the 3s/15s polling while the window lives in the tray, and resumes on show.</summary>
+    internal void SetPolling(bool enabled)
+    {
+        if (_quitting) return;
+        if (enabled)
+        {
+            if (!_timer.IsEnabled) _timer.Start();
+            if (!_gitTimer.IsEnabled) _gitTimer.Start();
+            _ = RefreshAsync();
+            return;
+        }
+        _timer.Stop();
+        _gitTimer.Stop();
     }
     private void Quit() { _quitting = true; Close(); }
     /// <summary>Applies or clears the Win32 accent policy so Windows 10 also gets a blurred backdrop.</summary>
@@ -753,14 +790,15 @@ public sealed partial class MainWindow : Window
         { e.Handled = true; await Guard(() => ExecuteShortcutAsync(matched.Id)); return; }
     }
     /// <summary>Adjusts the terminal background opacity live; the window already owns a transparent surface.</summary>
-    internal async Task ChangeTerminalOpacity(int delta, bool reset = false)
+    internal Task ChangeTerminalOpacity(int delta, bool reset = false)
     {
         _settings.TerminalBackgroundOpacity = reset
             ? 100
             : Math.Clamp(_settings.TerminalBackgroundOpacity + delta, 0, 100);
         _store.SaveSettings(_settings);
-        await ApplyThemeAsync();
+        ApplyTerminalSurface(_settings.TerminalBackgroundOpacity < 99.5);
         Notice($"终端背景不透明度 {_settings.TerminalBackgroundOpacity:0}%");
+        return Task.CompletedTask;
     }
 
     private bool IsAlwaysAvailableShortcut(Key key, KeyModifiers modifiers) =>
@@ -778,6 +816,10 @@ public sealed partial class MainWindow : Window
             case "pane.focus-right": MovePaneFocus(Key.Right); break;
             case "pane.focus-up": MovePaneFocus(Key.Up); break;
             case "pane.focus-down": MovePaneFocus(Key.Down); break;
+            case "pane.resize-left": AdjustActiveSplit(Key.Left); break;
+            case "pane.resize-right": AdjustActiveSplit(Key.Right); break;
+            case "pane.resize-up": AdjustActiveSplit(Key.Up); break;
+            case "pane.resize-down": AdjustActiveSplit(Key.Down); break;
             case "workspace.next": await CycleSessionAsync(true); break;
             case "workspace.previous": await CycleSessionAsync(false); break;
             case "session.rename": BeginPaneTitleEdit(_layout.SelectedSessionId); break;

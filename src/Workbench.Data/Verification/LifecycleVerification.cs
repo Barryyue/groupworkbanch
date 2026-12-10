@@ -15,6 +15,15 @@ internal static class LifecycleVerification
         store.SaveSettings(new() { ShowSidebarTerminals = true });
         check(new WorkbenchStore(store.DataDirectory).LoadSettings().ShowSidebarTerminals, "sidebar terminal node setting persists across reopen");        check(!defaults.SidebarCollapsed, "sidebar starts expanded");
         check(Math.Abs(defaults.SidebarWidth - 248) < 0.01, "sidebar starts at its default width");
+        // A merge import must not replace global settings; a replace import still applies them.
+        store.SaveSettings(new() { Theme = "light" });
+        var mergePath = Path.Combine(store.DataDirectory, "merge-import.json");
+        await File.WriteAllTextAsync(mergePath, JsonSerializer.Serialize(new WorkbenchSnapshot { Settings = new AppSettings { Theme = "dark" }, Layout = new SavedLayout() }));
+        await store.ImportAsync(mergePath, replace: false);
+        check(store.LoadSettings().Theme == "light", "merge import preserves existing settings");
+        await store.ImportAsync(mergePath, replace: true);
+        check(store.LoadSettings().Theme == "dark", "replace import applies imported settings");
+        store.SaveSettings(new());
         check(defaults.BackdropMaterial == "acrylic", "backdrop material defaults to acrylic");
         store.SaveSettings(new() { BackdropMaterial = "mica" });
         check(new WorkbenchStore(store.DataDirectory).LoadSettings().BackdropMaterial == "mica", "backdrop material persists across reopen");

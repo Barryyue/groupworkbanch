@@ -82,7 +82,7 @@ public sealed class PipePtyConnection : IPtyConnection
                                 if (frame.Offset > _expectedOffset) throw new InvalidDataException($"Replay gap: expected {_expectedOffset}, oldest available {frame.Offset}");
                                 var skip = _expectedOffset - frame.Offset;
                                 if (skip >= frame.Data.Length) break;
-                                var data = frame.Data.AsSpan((int)skip).ToArray();
+                                var data = skip == 0 ? frame.Data : frame.Data.AsSpan((int)skip).ToArray();
                                 // Backpressure stays local. Host drain remains bounded and may detach us;
                                 // reconnect then resumes after the last byte accepted by this queue.
                                 await _output.Writer.WriteAsync(data, _closed.Token).ConfigureAwait(false);

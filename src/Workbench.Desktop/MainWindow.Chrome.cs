@@ -35,13 +35,16 @@ public sealed partial class MainWindow
         if (this.FindControl<Button>("SidebarToggleButton") is { } toggle) ToolTip.SetTip(toggle, collapsed ? "展开左侧面板 · Ctrl+B" : "收起左侧面板 · Ctrl+B");
     }
 
-    internal void UseSidebarWidth(double width)
+    internal void UseSidebarWidth(double width, bool persist = true)
     {
         _settings.SidebarWidth = Math.Clamp(width, 160, 480);
         if (_settings.SidebarCollapsed) _settings.SidebarCollapsed = false;
-        _store.SaveSettings(_settings);
         ApplySidebarState();
+        // Dragging updates the column on every pointer move; only the release writes SQLite.
+        if (persist) _store.SaveSettings(_settings);
     }
+
+    private void PersistSidebarWidth() => _store.SaveSettings(_settings);
 
     private void SidebarSplitterPressed(object? sender, PointerPressedEventArgs e)
     {
@@ -56,7 +59,7 @@ public sealed partial class MainWindow
     {
         if (!_resizingSidebar) return;
         var position = e.GetPosition(this);
-        UseSidebarWidth(position.X);
+        UseSidebarWidth(position.X, persist: false);
     }
 
     private void SidebarSplitterReleased(object? sender, PointerReleasedEventArgs e)
@@ -64,6 +67,7 @@ public sealed partial class MainWindow
         if (!_resizingSidebar) return;
         _resizingSidebar = false;
         e.Pointer.Capture(null);
+        PersistSidebarWidth();
     }
 
     private void FilterToggleClick(object? sender, RoutedEventArgs e) => ToggleProjectFilter();

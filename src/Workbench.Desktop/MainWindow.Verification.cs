@@ -52,6 +52,18 @@ public sealed partial class MainWindow
             var actionLabels = actionBar.GetLogicalDescendants().OfType<Button>().Select(button => button.Content?.ToString()).ToArray();
             if (!actionLabels.Contains("保存") || !actionLabels.Contains("重置"))
                 throw new Exception("Settings action bar is missing Save or Reset.");
+            var shortcutBefore = new Dictionary<string, string>(_settings.Shortcuts, StringComparer.Ordinal);
+            _settings.Shortcuts["terminal.new"] = "Ctrl+Alt+T"; RefreshShortcuts();
+            var saveDialog = CreateSettingsDialog();
+            saveDialog.Show(); await Task.Delay(350);
+            var saveButton = saveDialog.GetLogicalDescendants().OfType<Avalonia.Controls.Button>()
+                .First(button => button.Content?.ToString() == "保存");
+            saveButton.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Avalonia.Controls.Button.ClickEvent));
+            await Task.Delay(450);
+            if (_store.LoadSettings().Shortcuts.GetValueOrDefault("terminal.new") != "Ctrl+Alt+T")
+                throw new Exception("Saving the settings dialog reset fields it does not edit (shortcuts).");
+            _settings.Shortcuts = shortcutBefore; RefreshShortcuts();
+            checks.Add("Settings save preserves shortcuts and other unedited fields");
             checks.Add("Settings dialog has no native decorations and Escape closes it");
             var windowControls = C<StackPanel>("WindowControls").Children.OfType<Avalonia.Controls.Button>().ToArray();
             var glyphs = windowControls.Select(button => button.GetVisualDescendants().OfType<Avalonia.Controls.Shapes.Path>().FirstOrDefault()).ToArray();
@@ -76,6 +88,10 @@ public sealed partial class MainWindow
             var a = await _client.CreateAsync(new LaunchSpec { Name = "PowerShell · UI 验证",ProjectId = project.Id,Executable = "pwsh.exe",Arguments = new[]{"-NoLogo"},WorkingDirectory = project.Directory });
             created.Add(a.Id); _sessions = (await _client.ListAsync()).ToList(); await SelectSessionAsync(a);
             if(PaneLayout.SessionIds(_layout.Panes).Count() != 1) throw new Exception("A newly opened workspace must start with exactly one pane.");
+            var launched = _sessions.First(session => session.Id == a.Id);
+            if (launched.Launch.Environment.ContainsKey("PATH") || launched.Launch.Environment.ContainsKey("USERPROFILE"))
+                throw new Exception("Inherited process environment leaked into the persisted launch spec.");
+            checks.Add("Inherited environment is not persisted with the session launch spec");
             checks.Add("New workspace starts with one terminal pane");
             if (!string.Equals(ResolveWorkspaceDirectory(), project.Directory, StringComparison.OrdinalIgnoreCase))
                 throw new Exception("The current workspace directory did not resolve to the selected terminal directory.");

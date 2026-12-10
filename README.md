@@ -2,7 +2,7 @@
 
 <img src="src/Workbench.Desktop/Assets/app.png" alt="TermFold folded terminal logo" width="96" height="96" />
 
-Cross-platform desktop CLI and AI terminal workspace built with .NET 10, Avalonia 12, official AtomUI NuGet packages, and a persistent isolated PTY host. Windows and Ubuntu 24.04 x64 self-contained builds pass real PTY lifecycle regression. Windows UI acceptance covers 36 scenarios, including failed-process output, host-restart workspace recovery, vector window controls, and workspace-scoped terminal creation. NativeAOT is an opt-in publish mode.
+Cross-platform desktop CLI and AI terminal workspace built with .NET 10, Avalonia 12, official AtomUI NuGet packages, and a persistent isolated PTY host. Windows and Ubuntu 24.04 x64 self-contained builds pass real PTY lifecycle regression. Windows UI acceptance covers 38 scenarios, including failed-process output, host-restart workspace recovery, vector window controls, and workspace-scoped terminal creation. NativeAOT is an opt-in publish mode.
 
 ## Run
 
@@ -89,6 +89,7 @@ Version and update settings select stable or preview; downloads verify repositor
 - [docs/competitive-analysis.md](docs/competitive-analysis.md) — 竞品分析：同类产品的功能矩阵、优势提炼、可借鉴清单与路线图。
 - [docs/competitive-deep-dive.md](docs/competitive-deep-dive.md) — 深度竞品对比：20 个竞品页面级核验、7 对手对比矩阵、代码锚定的能力盘点，以及定位修正。
 - [docs/optimization-backlog.md](docs/optimization-backlog.md) — 优化执行清单：按 ROI 排序的 TF-P0/P1/P2 待办，含代码位置、验收口径、成本与状态列，是当前唯一的执行事实来源。
+- [docs/architecture-review.md](docs/architecture-review.md) — 架构、性能与一致性走查结论。
 - [docs/ui-walkthrough.md](docs/ui-walkthrough.md) — UI 走查记录与后续优化清单。
 - [docs/remediation-plan.md](docs/remediation-plan.md) — 问题清单与整改方案：按 P0–P3 分级，含代码定位、修复方案与验收标准。
 

@@ -81,6 +81,14 @@ public sealed partial class MainWindow
             status.Text = $"「{ShortcutMap.Commands.First(c => c.Id == updated).Label}」已改为 {gesture}，保存后生效。";
         }, RoutingStrategies.Tunnel);
 
+        dialog.EscapeHook = () =>
+        {
+            if (capturing is null) return false;
+            var canceled = capturing;
+            capturing = null; Render(canceled);
+            status.Text = "已取消录制。";
+            return true;
+        };
         dialog.Actions(async () =>
         {
             var updated = System.Text.Json.JsonSerializer.Deserialize(
