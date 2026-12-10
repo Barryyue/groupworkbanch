@@ -178,7 +178,7 @@ public sealed partial class MainWindow
             header.Children.Add(dot);
             Grid.SetColumn(titleButton, 1); header.Children.Add(titleButton);
             Grid.SetColumn(editor, 1); header.Children.Add(editor);
-            var menuButton = new Button { Content = new Avalonia.Controls.Shapes.Path { Data = Avalonia.Media.Geometry.Parse("M4,9 H4.01 M11,9 H11.01 M18,9 H18.01"), Width = 20, Height = 12, Stretch = Avalonia.Media.Stretch.Uniform, StrokeThickness = 2, StrokeLineCap = Avalonia.Media.PenLineCap.Round }, Classes = { "status-icon" } };
+            var menuButton = new Button { Content = new Avalonia.Controls.Shapes.Path { Data = Avalonia.Media.Geometry.Parse("M2,6.5 H2.01 M6.5,6.5 H6.51 M11,6.5 H11.01"), Width = 13, Height = 13, Stretch = Avalonia.Media.Stretch.None, StrokeThickness = 2, StrokeLineCap = Avalonia.Media.PenLineCap.Round }, Classes = { "status-icon" } };
             ToolTip.SetTip(menuButton, "终端操作：重命名、分屏、重启、关闭");
             Grid.SetColumn(menuButton, 2); header.Children.Add(menuButton);
             pane.Children.Add(header);

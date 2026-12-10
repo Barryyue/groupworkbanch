@@ -45,7 +45,8 @@ internal sealed class FormDialog : Window
             Classes = { "title-icon" },
             Content = new Avalonia.Controls.Shapes.Path
             {
-                Data = Avalonia.Media.Geometry.Parse("M1.5,1.5 L8.5,8.5 M8.5,1.5 L1.5,8.5"), Width = 10, Height = 10
+                Data = Avalonia.Media.Geometry.Parse("M1,1 L11,11 M11,1 L1,11"), Width = 12, Height = 12,
+                Stretch = Avalonia.Media.Stretch.None, Classes = { "glyph-close" }
             }
         };
         ToolTip.SetTip(close, "关闭 · Esc");

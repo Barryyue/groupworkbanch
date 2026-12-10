@@ -138,6 +138,10 @@ public sealed partial class MainWindow
             var headerIcons = C<Grid>("SidebarHeader").GetVisualDescendants().OfType<Avalonia.Controls.Button>().ToArray();
             if (headerIcons.Length != 2 || headerIcons.Any(button => (ToolTip.GetTip(button)?.ToString() ?? "").Contains("资源管理器")))
                 throw new Exception("Sidebar header should only keep the search and add-folder icons.");
+            var headerGlyphs = headerIcons.Select(button => button.GetVisualDescendants().OfType<Avalonia.Controls.Shapes.Path>().First()).ToArray();
+            if (headerGlyphs.Any(glyph => glyph.Stretch != Avalonia.Media.Stretch.None || glyph.Width != 16 || glyph.Height != 16))
+                throw new Exception($"Sidebar header icons are not drawn 1:1 in the shared 16px box: {string.Join(", ", headerGlyphs.Select(glyph => $"{glyph.Width}x{glyph.Height}/{glyph.Stretch}"))}.");
+            checks.Add("Sidebar search and add-folder icons render 1:1 in the shared 16px icon box");
             var searchButton = C<Grid>("SidebarHeader").GetVisualDescendants().OfType<Avalonia.Controls.Button>()
                 .First(button => (ToolTip.GetTip(button)?.ToString() ?? "").Contains("筛选"));
             searchButton.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Avalonia.Controls.Button.ClickEvent));
@@ -163,6 +167,13 @@ public sealed partial class MainWindow
                 throw new Exception("Sidebar, add-folder, filter and inspector commands are not reachable by their default shortcuts.");
             await ExecuteShortcutAsync("inspector.toggle");
             if (!C<Border>("Inspector").IsVisible) throw new Exception("The inspector shortcut did not open the details panel.");
+            await Task.Delay(150);
+            var inspectorCloseGlyph = C<Border>("Inspector").GetVisualDescendants().OfType<Avalonia.Controls.Shapes.Path>()
+                .FirstOrDefault(glyph => glyph.Classes.Contains("glyph-close"))
+                ?? throw new Exception("The inspector close button lost its close glyph.");
+            if (inspectorCloseGlyph.Stretch != Avalonia.Media.Stretch.None || Math.Abs(inspectorCloseGlyph.Bounds.Width - 12) > 0.1 || Math.Abs(inspectorCloseGlyph.Bounds.Height - 12) > 0.1)
+                throw new Exception($"Close glyphs are not one shared size: inspector close={inspectorCloseGlyph.Bounds.Width}x{inspectorCloseGlyph.Bounds.Height}, expected 12x12.");
+            checks.Add("Panel and dialog close glyphs share one 12px size");
             await ExecuteShortcutAsync("inspector.toggle");
             if (C<Border>("Inspector").IsVisible) throw new Exception("The inspector shortcut did not close the details panel.");
             var toggleButton = C<Avalonia.Controls.Button>("SidebarToggleButton");
@@ -170,9 +181,16 @@ public sealed partial class MainWindow
             if (toggleButton.Bounds.Height > 20 || toggleButton.Bounds.Width > 24
                 || Math.Abs(toggleIcon.Bounds.Center.X - toggleButton.Bounds.Width / 2) > 1.5
                 || Math.Abs(toggleIcon.Bounds.Center.Y - toggleButton.Bounds.Height / 2) > 1.5
-                || toggleIcon.Stretch != Avalonia.Media.Stretch.Uniform)
+                || toggleIcon.Stretch != Avalonia.Media.Stretch.None)
                 throw new Exception($"Status bar icon is not centered or compact: button={toggleButton.Bounds}, icon={toggleIcon.Bounds}, stretch={toggleIcon.Stretch}.");
             checks.Add("Sidebar collapses from the status bar icon and the filter field opens on demand");
+            var titleGlyphs = this.GetVisualDescendants().OfType<Avalonia.Controls.Button>()
+                .Where(button => button.Classes.Contains("title-icon"))
+                .SelectMany(button => button.GetVisualDescendants().OfType<Avalonia.Controls.Shapes.Path>())
+                .Where(glyph => !glyph.Classes.Contains("glyph-close")).ToArray();
+            if (titleGlyphs.Length != 5 || titleGlyphs.Any(glyph => glyph.Stretch != Avalonia.Media.Stretch.None || glyph.Width != 16 || glyph.Height != 16))
+                throw new Exception($"Title action icons are not drawn 1:1 in the shared 16px box: {string.Join(", ", titleGlyphs.Select(glyph => $"{glyph.Width}x{glyph.Height}/{glyph.Stretch}"))}.");
+            checks.Add("Command, theme, settings, search and add-folder icons share one 16px 1:1 icon box");
             if (this.FindControl<StackPanel>("SessionTabs") is not null) throw new Exception("The workspace tab strip is still present.");
             var workspaceTitleButton = C<Avalonia.Controls.Button>("WorkspaceTitleButton");
             if (workspaceTitleButton.Content?.ToString() != WorkspaceLayout.Current(_layout)?.Name)

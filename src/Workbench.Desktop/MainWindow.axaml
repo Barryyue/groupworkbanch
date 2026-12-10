@@ -13,9 +13,9 @@
           <TextBox Name="WorkspaceTitleEdit" IsVisible="False" MinWidth="180" MaxWidth="320" KeyDown="WorkspaceTitleEditKeyDown" LostFocus="WorkspaceTitleEditLostFocus"/>
         </StackPanel>
         <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="2" VerticalAlignment="Center">
-          <Button Classes="title-icon" Click="CommandClick" ToolTip.Tip="命令面板 · Ctrl+Shift+P" AutomationProperties.Name="命令面板"><Path Data="M8.5,2 A6.5,6.5 0 1 1 8.5,15 A6.5,6.5 0 1 1 8.5,2 M13.2,13.2 L18,18"/></Button>
-          <Button Classes="title-icon" Click="ThemeClick" ToolTip.Tip="切换主题" AutomationProperties.Name="切换主题"><Path Data="M10,2 A8,8 0 1 0 10,18 A6,6 0 1 1 10,2"/></Button>
-          <Button Name="SettingsButton" Classes="title-icon" Click="SettingsClick" ToolTip.Tip="设置" AutomationProperties.Name="设置"><Path Data="M2,6.5 H18 M2,13.5 H18 M7,4 A2.5,2.5 0 1 1 7,9 A2.5,2.5 0 1 1 7,4 M13,11 A2.5,2.5 0 1 1 13,16 A2.5,2.5 0 1 1 13,11"/></Button>
+          <Button Classes="title-icon" Click="CommandClick" ToolTip.Tip="命令面板 · Ctrl+Shift+P" AutomationProperties.Name="命令面板"><Path Data="M6.5,1 A5.5,5.5 0 1 1 6.5,12 A5.5,5.5 0 1 1 6.5,1 M10.39,10.39 L15,15"/></Button>
+          <Button Classes="title-icon" Click="ThemeClick" ToolTip.Tip="切换主题" AutomationProperties.Name="切换主题"><Path><Path.Data><CombinedGeometry GeometryCombineMode="Exclude"><CombinedGeometry.Geometry1><EllipseGeometry Center="8,8" RadiusX="6.5" RadiusY="6.5"/></CombinedGeometry.Geometry1><CombinedGeometry.Geometry2><EllipseGeometry Center="11.5,4.5" RadiusX="4.5" RadiusY="4.5"/></CombinedGeometry.Geometry2></CombinedGeometry></Path.Data></Path></Button>
+          <Button Name="SettingsButton" Classes="title-icon" Click="SettingsClick" ToolTip.Tip="设置" AutomationProperties.Name="设置"><Path Data="M1,4 H15 M1,12 H15 M6,1 A3,3 0 1 1 6,7 A3,3 0 1 1 6,1 M10,9 A3,3 0 1 1 10,15 A3,3 0 1 1 10,9"/></Button>
         </StackPanel>
         <StackPanel Grid.Column="3" Name="WindowControls" Orientation="Horizontal" Spacing="0" HorizontalAlignment="Right" VerticalAlignment="Center" Classes="window-controls">
           <Button Click="MinimizeWindowClick" ToolTip.Tip="最小化" AutomationProperties.Name="最小化"><Path Data="M1,5.5 H9" Width="10" Height="10"/></Button>
@@ -30,12 +30,12 @@
           <Grid Margin="14,10,8,6">
             <Grid Name="SidebarHeader" ColumnDefinitions="*,Auto,Auto" Margin="0,0,0,0">
               <TextBlock Text="工作目录" Classes="eyebrow" VerticalAlignment="Center"/>
-              <Button Grid.Column="1" Classes="title-icon" Click="FilterToggleClick" ToolTip.Tip="筛选项目或会话 · Ctrl+F" AutomationProperties.Name="搜索项目"><Path Data="M8.5,2 A6.5,6.5 0 1 1 8.5,15 A6.5,6.5 0 1 1 8.5,2 M13.2,13.2 L18,18"/></Button>
-              <Button Grid.Column="2" Classes="title-icon" Click="AddProjectClick" ToolTip.Tip="添加项目目录 · Ctrl+O" AutomationProperties.Name="添加项目目录"><Path Data="M2,3.5 H10 L12,6 H17 V16 H2 Z M9.5,8.5 V13.5 M7,11 H12"/></Button>
+              <Button Grid.Column="1" Classes="title-icon" Click="FilterToggleClick" ToolTip.Tip="筛选项目或会话 · Ctrl+F" AutomationProperties.Name="搜索项目"><Path Data="M6.5,1 A5.5,5.5 0 1 1 6.5,12 A5.5,5.5 0 1 1 6.5,1 M10.39,10.39 L15,15"/></Button>
+              <Button Grid.Column="2" Classes="title-icon" Click="AddProjectClick" ToolTip.Tip="添加项目目录 · Ctrl+O" AutomationProperties.Name="添加项目目录"><Path Data="M1,1.5 H7 L9,4 H15 V15.5 H1 Z M8,6 V11 M5.5,8.5 H10.5"/></Button>
             </Grid>
             <Grid Name="SidebarSearch" ColumnDefinitions="*,Auto" IsVisible="False">
               <TextBox Name="ProjectFilter" Classes="project-filter" AutomationProperties.Name="筛选项目或会话" PlaceholderText="筛选项目或会话… Enter/Esc 完成" TextChanged="FilterChanged" KeyDown="FilterKeyDown"/>
-              <Button Grid.Column="1" Classes="status-icon" Click="CloseFilterClick" ToolTip.Tip="关闭搜索 · Esc" AutomationProperties.Name="关闭搜索"><Path Data="M1.5,1.5 L8.5,8.5 M8.5,1.5 L1.5,8.5" Width="10" Height="10"/></Button>
+              <Button Grid.Column="1" Classes="status-icon" Click="CloseFilterClick" ToolTip.Tip="关闭搜索 · Esc" AutomationProperties.Name="关闭搜索"><Path Classes="glyph-close" Data="M1,1 L11,11 M11,1 L1,11" Width="12" Height="12"/></Button>
             </Grid>
           </Grid>
           <Grid Grid.Row="1">
@@ -66,13 +66,13 @@
           <Grid ColumnDefinitions="*,Auto,Auto">
             <TextBlock Name="NoticeText" TextWrapping="Wrap" VerticalAlignment="Center" FontSize="12" AutomationProperties.LiveSetting="Polite"/>
             <Button Grid.Column="1" Name="NoticeActionButton" Classes="flat" IsVisible="False" Margin="12,0,8,0" Padding="12,3" FontSize="12" HorizontalAlignment="Right" HorizontalContentAlignment="Center"/>
-            <Button Grid.Column="2" Classes="status-icon" Click="DismissClick" ToolTip.Tip="关闭提示" AutomationProperties.Name="关闭提示"><Path Data="M1.5,1.5 L8.5,8.5 M8.5,1.5 L1.5,8.5" Width="9" Height="9"/></Button>
+            <Button Grid.Column="2" Classes="status-icon" Click="DismissClick" ToolTip.Tip="关闭提示" AutomationProperties.Name="关闭提示"><Path Classes="glyph-close" Data="M1,1 L11,11 M11,1 L1,11" Width="12" Height="12"/></Button>
           </Grid>
         </Border>
       </Grid>
       <Border Grid.Column="3" Name="Inspector" Width="300" IsVisible="False" Classes="pane" BorderThickness="1,0,0,0">
         <ScrollViewer><StackPanel Margin="20" Spacing="15">
-          <Grid ColumnDefinitions="*,Auto"><TextBlock Text="会话详情" FontSize="14" FontWeight="SemiBold" VerticalAlignment="Center"/><Button Grid.Column="1" Classes="title-icon" Click="InspectorClick" ToolTip.Tip="关闭详情" AutomationProperties.Name="关闭详情"><Path Data="M1.5,1.5 L8.5,8.5 M8.5,1.5 L1.5,8.5" Width="10" Height="10"/></Button></Grid>
+          <Grid ColumnDefinitions="*,Auto"><TextBlock Text="会话详情" FontSize="14" FontWeight="SemiBold" VerticalAlignment="Center"/><Button Grid.Column="1" Classes="title-icon" Click="InspectorClick" ToolTip.Tip="关闭详情" AutomationProperties.Name="关闭详情"><Path Classes="glyph-close" Data="M1,1 L11,11 M11,1 L1,11" Width="12" Height="12"/></Button></Grid>
           <TextBlock Text="环境与进程" Classes="eyebrow" Margin="0,6,0,0"/>
           <TextBlock Name="SessionDetails" Text="选择一个会话" TextWrapping="Wrap" LineHeight="23" Classes="muted" FontSize="12"/>
           <Button Content="检查启动环境" Classes="flat" Click="DiagnoseClick"/>
@@ -88,12 +88,12 @@
     </Grid>
     <Border Grid.Row="2" Background="{DynamicResource Surface}" BorderBrush="{DynamicResource Line}" BorderThickness="0,1,0,0" Padding="12,0">
       <Grid ColumnDefinitions="Auto,Auto,*,Auto,Auto" ColumnSpacing="8">
-        <Button Name="SidebarToggleButton" Classes="status-icon" Click="ToggleSidebarClick" ToolTip.Tip="收起 / 展开左侧面板 · Ctrl+B" AutomationProperties.Name="切换左侧面板"><Path Data="M2,3 H17 V16 H2 Z M7,3 V16"/></Button>
+        <Button Name="SidebarToggleButton" Classes="status-icon" Click="ToggleSidebarClick" ToolTip.Tip="收起 / 展开左侧面板 · Ctrl+B" AutomationProperties.Name="切换左侧面板"><Path Data="M1,1 H12 V12 H1 Z M4.5,1 V12"/></Button>
         <Button Grid.Column="1" Name="GitStatusButton" Classes="status-button" Padding="5,0" Height="22" MaxWidth="270" VerticalAlignment="Center" Click="GitStatusClick" ToolTip.Tip="Git 分支和工作区状态" AutomationProperties.Name="Git 状态">
           <TextBlock Name="GitStatusLabel" Text="⑂ 正在读取 Git…" TextTrimming="CharacterEllipsis" FontSize="11"/>
         </Button>
         <TextBlock Grid.Column="2" Name="StatusText" Text="正在连接本地会话后台…" VerticalAlignment="Center" FontSize="11" Classes="muted" TextTrimming="CharacterEllipsis"/>
-        <Button Grid.Column="3" Name="InspectorToggleButton" Classes="status-icon" Click="InspectorClick" ToolTip.Tip="切换会话详情面板 · Ctrl+Shift+I" AutomationProperties.Name="切换详情面板"><Path Data="M3,3 H17 V17 H3 Z M3,7 H17 M11,7 V17"/></Button>
+        <Button Grid.Column="3" Name="InspectorToggleButton" Classes="status-icon" Click="InspectorClick" ToolTip.Tip="切换会话详情面板 · Ctrl+Shift+I" AutomationProperties.Name="切换详情面板"><Path Data="M1,1 H12 V12 H1 Z M1,4.5 H12 M8,4.5 V12"/></Button>
         <TextBlock Grid.Column="4" Name="HostStatus" Text="● LOCAL HOST · 正在连接" VerticalAlignment="Center" FontSize="10.5" Classes="muted"/>
       </Grid>
     </Border>
