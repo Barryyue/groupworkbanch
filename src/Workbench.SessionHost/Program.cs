@@ -1,0 +1,277 @@
+using System.Collections.Concurrent;
+using System.IO.Pipes;
+using System.Security.Cryptography;
+using System.Text;
+using Porta.Pty;
+using Workbench.Protocol;
+
+namespace Workbench.SessionHost;
+
+internal static class Program
+{
+    // Keep mutex ownership on this OS thread for the complete host lifetime (async continuations may move threads).
+    public static int Main(string[] args)
+    {
+        string Option(string key, string fallback) { var i = Array.IndexOf(args, key); return i >= 0 && i + 1 < args.Length ? args[i + 1] : fallback; }
+        var pipe = Option("--pipe", Wire.DefaultPipeName);
+        var log = new HostLog(Option("--log", Wire.DefaultLogPath));
+        var replay = int.Parse(Option("--replay-bytes", "1048576"));
+        if (replay is < 8192 or > 1048576) throw new ArgumentOutOfRangeException(nameof(replay));
+        var hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(pipe)));
+        using var mutex = new Mutex(true, "Workbench.SessionHost." + hash, out var owned);
+        if (!owned) return 0;
+        try
+        {
+            log.Write($"host starting pid={System.Environment.ProcessId} pipe={pipe} replay={replay}");
+            var state = Option("--state", Path.Combine(System.Environment.GetFolderPath(System.Environment.SpecialFolder.LocalApplicationData), "Workbench", $"sessions-{hash[..20]}.json"));
+            new Server(pipe, replay, log, state).RunAsync().GetAwaiter().GetResult();
+            return 0;
+        }
+        catch (Exception ex) { log.Write(ex.ToString()); return 1; }
+        finally { mutex.ReleaseMutex(); }
+    }
+}
+
+internal sealed class HostLog(string path)
+{
+    private readonly object _gate = new();
+    public void Write(string message)
+    {
+        try
+        {
+            lock (_gate)
+            {
+                Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(path))!);
+                // Bound diagnostics independently of session replay. Never log input, output or environment values.
+                if (File.Exists(path) && new FileInfo(path).Length > 4 * 1024 * 1024) File.WriteAllText(path, "");
+                File.AppendAllText(path, $"{DateTimeOffset.Now:O} {message}{System.Environment.NewLine}");
+            }
+        }
+        catch (IOException) { }
+    }
+}
+
+internal sealed class Server(string pipeName, int replayLimit, HostLog log, string statePath)
+{
+    private readonly ConcurrentDictionary<string, HostedSession> _sessions = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string, SessionInfo> _history = new(StringComparer.Ordinal);
+    private readonly SemaphoreSlim _management = new(1);
+    private readonly object _stateGate = new();
+
+    private SessionInfo[] Snapshot() => _sessions.Values.Select(s => s.Info)
+        .Concat(_history.Values.Where(s => !_sessions.ContainsKey(s.Id))).OrderBy(s => s.CreatedAt).ToArray();
+    private void LoadState()
+    {
+        try
+        {
+            if (!File.Exists(statePath)) return;
+            foreach (var info in System.Text.Json.JsonSerializer.Deserialize(File.ReadAllText(statePath), ProtocolJsonContext.TypeInfo<SessionInfo[]>()) ?? [])
+                _history[info.Id] = info with { State = "exited", Pid = 0, ExitCode = info.ExitCode ?? -1 };
+        }
+        catch (Exception ex) { log.Write($"state load: {ex.Message}"); }
+    }
+    private void SaveState()
+    {
+        try
+        {
+            lock (_stateGate)
+            {
+                var target = Path.GetFullPath(statePath);
+                Directory.CreateDirectory(Path.GetDirectoryName(target)!);
+                File.WriteAllText(target + ".tmp", System.Text.Json.JsonSerializer.Serialize(Snapshot(), ProtocolJsonContext.TypeInfo<SessionInfo[]>() ));
+                File.Move(target + ".tmp", target, overwrite: true);
+            }
+        }
+        catch (Exception ex) { log.Write($"state save: {ex.Message}"); }
+    }
+
+    public async Task RunAsync()
+    {
+        LoadState();
+        _ = Task.Run(async () => { while (true) { await Task.Delay(1000); SaveState(); } });
+        while (true)
+        {
+            var pipe = new NamedPipeServerStream(pipeName, PipeDirection.InOut, NamedPipeServerStream.MaxAllowedServerInstances,
+                PipeTransmissionMode.Byte, PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
+            try { await pipe.WaitForConnectionAsync(); }
+            catch { pipe.Dispose(); throw; }
+            _ = ServeAsync(pipe); // Each handler owns and catches its errors; accept another client immediately.
+        }
+    }
+
+    private HostedSession Get(string id) => _sessions.TryGetValue(id, out var session) ? session : throw new KeyNotFoundException($"Session '{id}' does not exist");
+
+    private async Task ServeAsync(NamedPipeServerStream pipe)
+    {
+        using (pipe)
+        using (var reader = Wire.Reader(pipe))
+        using (var writer = Wire.Writer(pipe))
+        using (var writeGate = new SemaphoreSlim(1))
+        {
+            async Task Send(Message message, CancellationToken ct = default)
+            {
+                await writeGate.WaitAsync(ct);
+                try { await Wire.WriteAsync(writer, message, ct); }
+                finally { writeGate.Release(); }
+            }
+            try
+            {
+                while (await Wire.ReadAsync(reader, default) is { } request)
+                {
+                    try
+                    {
+                        if (string.IsNullOrEmpty(request.Id)) throw new InvalidDataException("Requests require an id");
+                        if (request.Action == "attach")
+                        {
+                            var session = Get(request.Get<SessionId>().Id);
+                            var (result, subscription) = session.Attach();
+                            try
+                            {
+                                await Send(Message.Create(request.Id, "ok", result));
+                                await ServeAttachedAsync(reader, Send, session, subscription);
+                            }
+                            finally { session.Detach(subscription); }
+                            return;
+                        }
+                        var resultObject = await ControlAsync(request);
+                        await Send(Message.Create(request.Id, "ok", resultObject));
+                    }
+                    catch (Exception ex)
+                    {
+                        log.Write($"request action={request.Action}: {ex.GetType().Name}: {ex.Message}");
+                        await Send(Message.Create(request.Id, "error", error: ex.Message));
+                    }
+                }
+            }
+            catch (Exception ex) when (ex is IOException or OperationCanceledException or ObjectDisposedException) { }
+            catch (Exception ex) { log.Write($"connection: {ex}"); }
+        }
+    }
+
+    private async Task ServeAttachedAsync(StreamReader reader, Func<Message, CancellationToken, Task> send, HostedSession session, Subscription subscription)
+    {
+        using var ended = CancellationTokenSource.CreateLinkedTokenSource(subscription.Closed.Token);
+        var ct = ended.Token;
+        var output = Task.Run(async () =>
+        {
+            try { await foreach (var item in subscription.Reader.ReadAllAsync(ct)) await send(item, ct); }
+            finally { ended.Cancel(); }
+        });
+        try
+        {
+            while (await Wire.ReadAsync(reader, ct) is { } request)
+            {
+                try
+                {
+                    if (string.IsNullOrEmpty(request.Id)) throw new InvalidDataException("Requests require an id");
+                    switch (request.Action)
+                    {
+                        case "input": await session.InputAsync(request.Get<InputRequest>().Data, ct); break;
+                        case "resize": var size = request.Get<ResizeRequest>(); session.Resize(size.Columns, size.Rows); break;
+                        case "stop": await session.StopAsync(); break;
+                        default: throw new InvalidOperationException($"Unknown attached action '{request.Action}'");
+                    }
+                    await send(Message.Create(request.Id, "ok"), ct);
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException)
+                {
+                    await send(Message.Create(request.Id, "error", error: ex.Message), ct);
+                }
+            }
+        }
+        finally
+        {
+            ended.Cancel();
+            try { await output; } catch (Exception ex) when (ex is IOException or OperationCanceledException or ObjectDisposedException) { }
+        }
+    }
+
+    private async Task<object?> ControlAsync(Message request)
+    {
+        if (request.Action == "ping") return new HostInfo(System.Environment.ProcessId, Wire.ProtocolVersion);
+        if (request.Action == "list") return Snapshot();
+        await _management.WaitAsync();
+        try
+        {
+            switch (request.Action)
+            {
+                case "create":
+                {
+                    var spec = Validate(request.Get<LaunchSpec>());
+                    if (_sessions.ContainsKey(spec.Id!) || _history.ContainsKey(spec.Id!)) throw new InvalidOperationException($"Session '{spec.Id}' already exists");
+                    var session = await SpawnAsync(spec);
+                    _sessions[spec.Id!] = session;
+                    return session.Info;
+                }
+                case "stop":
+                {
+                    var id = request.Get<SessionId>().Id;
+                    if (_sessions.TryGetValue(id, out var session)) { await session.StopAsync(); return session.Info; }
+                    return _history.TryGetValue(id, out var historic) ? historic : throw new KeyNotFoundException($"Session '{id}' does not exist");
+                }
+                case "delete":
+                {
+                    var id = request.Get<SessionId>().Id;
+                    if (_sessions.TryGetValue(id, out var old))
+                    {
+                        if (old.Info.State == "running") throw new InvalidOperationException("A running session cannot be deleted.");
+                        await old.ReleaseAsync();
+                        _sessions.TryRemove(id, out _);
+                    }
+                    _history.TryRemove(id, out _);
+                    return true;
+                }
+                case "rename":
+                {
+                    var rename = request.Get<RenameRequest>();
+                    ArgumentException.ThrowIfNullOrWhiteSpace(rename.Name);
+                    if (_sessions.TryGetValue(rename.Id, out var active)) return active.Rename(rename.Name);
+                    if (!_history.TryGetValue(rename.Id, out var historic)) throw new KeyNotFoundException($"Session '{rename.Id}' does not exist");
+                    return _history[rename.Id] = historic with { Name = rename.Name, Launch = historic.Launch with { Name = rename.Name } };
+                }
+                case "restart":
+                {
+                    var id = request.Get<SessionId>().Id;
+                    _sessions.TryGetValue(id, out var old);
+                    var spec = old?.Info.Launch ?? (_history.TryGetValue(id, out var historic) ? historic.Launch : throw new KeyNotFoundException($"Session '{id}' does not exist"));
+                    if (old is not null) await old.StopAsync();
+                    // Keep the exited original visible if spawn fails, with an actionable error response.
+                    var replacement = await SpawnAsync(Validate(spec));
+                    _sessions[id] = replacement;
+                    _history.TryRemove(id, out _);
+                    if (old is not null) await old.ReleaseAsync();
+                    return replacement.Info;
+                }
+                default: throw new InvalidOperationException($"Unknown action '{request.Action}'");
+            }
+        }
+        finally { SaveState(); _management.Release(); }
+    }
+
+    private async Task<HostedSession> SpawnAsync(LaunchSpec spec)
+    {
+        // Porta.Pty's spawn executes native setup synchronously. Keep it off the accept/read continuation.
+        var pty = await Task.Run(() => PtyProvider.SpawnAsync(new PtyOptions
+        {
+            App = spec.Executable, CommandLine = spec.Arguments.ToArray(), Cwd = spec.WorkingDirectory,
+            Environment = new Dictionary<string, string>(spec.Environment, OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal),
+            Cols = spec.Columns, Rows = spec.Rows, Name = "xterm-256color", UseAsyncIo = true, VerbatimCommandLine = false
+        }, default));
+        log.Write($"created {spec.Id} pid={pty.Pid} executable={spec.Executable}");
+        return new HostedSession(spec, pty, replayLimit, log);
+    }
+
+    private static LaunchSpec Validate(LaunchSpec spec)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(spec.Name);
+        ArgumentException.ThrowIfNullOrWhiteSpace(spec.Executable);
+        ArgumentException.ThrowIfNullOrWhiteSpace(spec.WorkingDirectory);
+        if (!Directory.Exists(spec.WorkingDirectory)) throw new DirectoryNotFoundException($"Working directory '{spec.WorkingDirectory}' does not exist");
+        HostedSession.ValidateSize(spec.Columns, spec.Rows);
+        if (spec.Arguments is null || spec.Environment is null) throw new ArgumentException("Arguments and Environment must be supplied");
+        if (spec.Arguments.Any(a => a is null || a.Contains('\0')) || spec.Executable.Contains('\0')) throw new ArgumentException("Arguments/executable contain null characters");
+        if (spec.Environment.Any(e => string.IsNullOrEmpty(e.Key) || e.Key.Contains('=') || e.Key.Contains('\0') || e.Value is null || e.Value.Contains('\0')))
+            throw new ArgumentException("Invalid environment entry");
+        return spec with { Id = string.IsNullOrWhiteSpace(spec.Id) ? Guid.NewGuid().ToString("N") : spec.Id, WorkingDirectory = Path.GetFullPath(spec.WorkingDirectory) };
+    }
+}

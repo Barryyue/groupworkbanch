@@ -1,0 +1,97 @@
+namespace Workbench.Data;
+
+public sealed class ProjectProfile
+{
+    public string Id { get; set; } = Guid.NewGuid().ToString("N");
+    public string Name { get; set; } = "";
+    public string Directory { get; set; } = "";
+    public bool IsFavorite { get; set; }
+    public Dictionary<string, string> Environment { get; set; } = new();
+
+    public ProjectProfile() { }
+    public ProjectProfile(string id, string name, string directory, bool isFavorite = false)
+        => (Id, Name, Directory, IsFavorite) = (id, name, directory, isFavorite);
+}
+
+public sealed class ToolProfile
+{
+    public string Id { get; set; } = Guid.NewGuid().ToString("N");
+    public string Name { get; set; } = "";
+    public string Executable { get; set; } = "";
+    public List<string> Arguments { get; set; } = new();
+    public Dictionary<string, string> Environment { get; set; } = new();
+    public string Color { get; set; } = "#7C8CFF";
+}
+
+public sealed class AppSettings
+{
+    public string Theme { get; set; } = "dark";
+    public string ColorTheme { get; set; } = "workbench";
+    public string DefaultShell { get; set; } = "powershell";
+    public double FontSize { get; set; } = 14;
+    public string FontFamily { get; set; } = "Cascadia Mono";
+    public string TerminalBackground { get; set; } = "theme";
+    public double TerminalBackgroundOpacity { get; set; } = 100;
+    public bool CloseToTray { get; set; } = true;
+    public bool ReplayEnabled { get; set; } = true;
+    public bool LogEnabled { get; set; }
+    public Dictionary<string, string> GlobalEnvironment { get; set; } = new();
+    public string GlobalProxy { get; set; } = "";
+}
+
+public sealed class PaneNode
+{
+    public string? SessionId { get; set; }
+    public PaneNode? First { get; set; }
+    public PaneNode? Second { get; set; }
+    public string Orientation { get; set; } = "vertical";
+    public double Ratio { get; set; } = 0.5;
+}
+
+public sealed class SavedLayout
+{
+    public string? SelectedProjectId { get; set; }
+    public string? SelectedSessionId { get; set; }
+    public string SplitOrientation { get; set; } = "vertical";
+    public string? SecondarySessionId { get; set; }
+    public PaneNode? Panes { get; set; }
+}
+
+public sealed class ProjectLaunchPlan
+{
+    public string Id { get; set; } = Guid.NewGuid().ToString("N");
+    public string ProjectId { get; set; } = "";
+    public string Name { get; set; } = "Default";
+    public string ToolId { get; set; } = "powershell";
+    public string? WorkingDirectory { get; set; }
+    // null inherits ToolProfile.Arguments; an empty list intentionally clears them.
+    public List<string>? Arguments { get; set; }
+    public Dictionary<string, string> Environment { get; set; } = new();
+}
+
+public sealed class SessionMetadata
+{
+    public string Id { get; set; } = Guid.NewGuid().ToString("N");
+    public string ProjectId { get; set; } = "";
+    public string ToolId { get; set; } = "";
+    public string? LaunchPlanId { get; set; }
+    public string Title { get; set; } = "";
+    public string WorkingDirectory { get; set; } = "";
+    public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UtcNow;
+    public DateTimeOffset LastUsedAt { get; set; } = DateTimeOffset.UtcNow;
+    public int? ExitCode { get; set; }
+    public bool IsPinned { get; set; }
+}
+
+public sealed class WorkbenchSnapshot
+{
+    public int SchemaVersion { get; set; } = 1;
+    public List<ProjectProfile> Projects { get; set; } = new();
+    public List<ToolProfile> Tools { get; set; } = new();
+    public AppSettings Settings { get; set; } = new();
+    public SavedLayout Layout { get; set; } = new();
+    public List<ProjectLaunchPlan> LaunchPlans { get; set; } = new();
+    public List<SessionMetadata> Sessions { get; set; } = new();
+}
+
+public sealed record ImportResult(int Projects, int Tools, int LaunchPlans, int Sessions, bool Replaced);

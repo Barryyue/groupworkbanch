@@ -1,0 +1,37 @@
+<Application xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" x:Class="Workbench.Desktop.App" RequestedThemeVariant="Dark">
+  <Application.Resources>
+    <SolidColorBrush x:Key="Canvas">#11151B</SolidColorBrush>
+    <SolidColorBrush x:Key="Surface">#191E26</SolidColorBrush>
+    <SolidColorBrush x:Key="Raised">#222A36</SolidColorBrush>
+    <SolidColorBrush x:Key="Line">#2B3442</SolidColorBrush>
+    <SolidColorBrush x:Key="Ink">#DEE5EF</SolidColorBrush>
+    <SolidColorBrush x:Key="Muted">#8995A7</SolidColorBrush>
+    <SolidColorBrush x:Key="Accent">#719DFF</SolidColorBrush>
+  </Application.Resources>
+  <Application.Styles>
+    <FluentTheme />
+    <StyleInclude Source="avares://Iciclecreek.Avalonia.Terminal/Themes/Generic.axaml" />
+    <Style Selector="Window"><Setter Property="FontFamily" Value="Segoe UI,Microsoft YaHei UI"/><Setter Property="FontSize" Value="13"/><Setter Property="Background" Value="{DynamicResource Canvas}"/><Setter Property="Foreground" Value="{DynamicResource Ink}"/></Style>
+    <Style Selector="TextBlock.muted"><Setter Property="Foreground" Value="{DynamicResource Muted}"/></Style>
+    <Style Selector="TextBlock.eyebrow"><Setter Property="Foreground" Value="{DynamicResource Muted}"/><Setter Property="FontSize" Value="11"/><Setter Property="FontWeight" Value="SemiBold"/><Setter Property="LetterSpacing" Value="1"/></Style>
+    <Style Selector="Border.pane"><Setter Property="Background" Value="{DynamicResource Surface}"/><Setter Property="BorderBrush" Value="{DynamicResource Line}"/></Style>
+    <Style Selector="Button.nav"><Setter Property="HorizontalContentAlignment" Value="Left"/><Setter Property="HorizontalAlignment" Value="Stretch"/><Setter Property="Padding" Value="12,9"/><Setter Property="Background" Value="Transparent"/><Setter Property="BorderThickness" Value="0"/></Style>
+    <Style Selector="Button.nav:pointerover"><Setter Property="Background" Value="{DynamicResource Raised}"/></Style>
+    <Style Selector="Button.active"><Setter Property="Background" Value="{DynamicResource Raised}"/><Setter Property="Foreground" Value="{DynamicResource Accent}"/></Style>
+    <Style Selector="Border.session-tab"><Setter Property="Background" Value="{DynamicResource Surface}"/><Setter Property="BorderBrush" Value="{DynamicResource Line}"/></Style>
+    <Style Selector="Border.session-tab.active"><Setter Property="Background" Value="{DynamicResource Raised}"/><Setter Property="BorderBrush" Value="{DynamicResource Accent}"/></Style>
+    <Style Selector="Button.tab-select"><Setter Property="HorizontalAlignment" Value="Stretch"/><Setter Property="HorizontalContentAlignment" Value="Left"/><Setter Property="Padding" Value="12,11"/><Setter Property="Background" Value="Transparent"/><Setter Property="BorderThickness" Value="0"/></Style>
+    <Style Selector="Button.tab-close"><Setter Property="Padding" Value="9,11"/><Setter Property="Background" Value="Transparent"/><Setter Property="BorderThickness" Value="0"/></Style>
+    <Style Selector="Border.session-tab.active Button.tab-select"><Setter Property="Foreground" Value="{DynamicResource Accent}"/></Style>
+    <Style Selector="Button.tab-close:pointerover"><Setter Property="Background" Value="{DynamicResource Line}"/></Style>
+    <Style Selector="Button.status-button"><Setter Property="Background" Value="Transparent"/><Setter Property="BorderThickness" Value="0"/><Setter Property="HorizontalContentAlignment" Value="Left"/><Setter Property="VerticalContentAlignment" Value="Center"/><Setter Property="MinWidth" Value="70"/></Style>
+    <Style Selector="Button.status-button:pointerover"><Setter Property="Background" Value="{DynamicResource Raised}"/></Style>
+    <Style Selector="Button.title-action"><Setter Property="Background" Value="Transparent"/><Setter Property="BorderThickness" Value="0"/><Setter Property="Padding" Value="6,4"/><Setter Property="FontWeight" Value="SemiBold"/></Style>
+    <Style Selector="Button.title-action:pointerover"><Setter Property="Background" Value="{DynamicResource Raised}"/></Style>
+    <Style Selector="StackPanel.window-controls Button"><Setter Property="Width" Value="42"/><Setter Property="Height" Value="32"/><Setter Property="Background" Value="Transparent"/><Setter Property="BorderThickness" Value="0"/><Setter Property="FontSize" Value="14"/></Style>
+    <Style Selector="StackPanel.window-controls Button:pointerover"><Setter Property="Background" Value="{DynamicResource Raised}"/></Style>
+    <Style Selector="StackPanel.window-controls Button.window-close:pointerover"><Setter Property="Background" Value="#C42B1C"/><Setter Property="Foreground" Value="White"/></Style>
+    <Style Selector="TextBox"><Setter Property="MinHeight" Value="34"/></Style>
+    <Style Selector="ToolTip"><Setter Property="MaxWidth" Value="420"/></Style>
+  </Application.Styles>
+</Application>
