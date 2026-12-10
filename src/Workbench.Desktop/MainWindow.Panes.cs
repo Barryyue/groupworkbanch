@@ -169,7 +169,7 @@ public sealed partial class MainWindow
             var dot = new Border { Width = 7, Height = 7, CornerRadius = new CornerRadius(4), Margin = new Thickness(0, 0, 7, 0), VerticalAlignment = VerticalAlignment.Center };
             dot.Background = Color.TryParse(tool?.Color ?? "#7C8CFF", out var color) ? new SolidColorBrush(color) : ResourceBrush("Accent");
             header.Children.Add(dot); Grid.SetColumn(titleHost, 1); header.Children.Add(titleHost);
-            var menuButton = new Button { Content = "⋯", Classes = { "status-icon" }, FontSize = 12 };
+            var menuButton = new Button { Content = new Avalonia.Controls.Shapes.Path { Data = Avalonia.Media.Geometry.Parse("M4,9 H4.01 M11,9 H11.01 M18,9 H18.01"), Width = 20, Height = 12, Stretch = Avalonia.Media.Stretch.Uniform, StrokeThickness = 2, StrokeLineCap = Avalonia.Media.PenLineCap.Round }, Classes = { "status-icon" } };
             ToolTip.SetTip(menuButton, "终端操作：重命名、分屏、重启、关闭");
             Grid.SetColumn(menuButton, 2); header.Children.Add(menuButton);
             pane.Children.Add(header);

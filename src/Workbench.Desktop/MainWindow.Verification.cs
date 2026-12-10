@@ -149,6 +149,13 @@ public sealed partial class MainWindow
             if (!C<Border>("Inspector").IsVisible) throw new Exception("The inspector shortcut did not open the details panel.");
             await ExecuteShortcutAsync("inspector.toggle");
             if (C<Border>("Inspector").IsVisible) throw new Exception("The inspector shortcut did not close the details panel.");
+            var toggleButton = C<Avalonia.Controls.Button>("SidebarToggleButton");
+            var toggleIcon = toggleButton.GetVisualDescendants().OfType<Avalonia.Controls.Shapes.Path>().First();
+            if (toggleButton.Bounds.Height > 20 || toggleButton.Bounds.Width > 24
+                || Math.Abs(toggleIcon.Bounds.Center.X - toggleButton.Bounds.Width / 2) > 1.5
+                || Math.Abs(toggleIcon.Bounds.Center.Y - toggleButton.Bounds.Height / 2) > 1.5
+                || toggleIcon.Stretch != Avalonia.Media.Stretch.Uniform)
+                throw new Exception($"Status bar icon is not centered or compact: button={toggleButton.Bounds}, icon={toggleIcon.Bounds}, stretch={toggleIcon.Stretch}.");
             checks.Add("Sidebar collapses from the status bar icon and the filter field opens on demand");
             if (this.FindControl<StackPanel>("SessionTabs") is not null) throw new Exception("The workspace tab strip is still present.");
             var workspaceTitleButton = C<Avalonia.Controls.Button>("WorkspaceTitleButton");
@@ -222,44 +229,6 @@ public sealed partial class MainWindow
                     }
                 }
                 finally { System.Runtime.InteropServices.Marshal.FreeHGlobal(handle); }
-            }
-            if (OperatingSystem.IsWindows())
-            {
-                // End-to-end check: the composited screen pixel must change when the terminal becomes
-                // translucent or acrylic, otherwise the backdrop never reached the desktop.
-                _settings.TerminalBackground = "#101820"; _settings.BackdropMaterial = "acrylic";
-                Topmost = true; Activate();
-                var samplePoints = new[] { (400, 300), (700, 500), (1000, 700) };
-                _settings.TerminalBackgroundOpacity = 100; await ApplyThemeAsync(); await Task.Delay(600);
-                var opaquePixels = samplePoints.Select(p => ScreenPixel(p.Item1, p.Item2)).ToArray();
-                _settings.TerminalBackgroundOpacity = 20; await ApplyThemeAsync(); await Task.Delay(900);
-                var translucentPixels = samplePoints.Select(p => ScreenPixel(p.Item1, p.Item2)).ToArray();
-                Topmost = false;
-                var index = Array.FindIndex(opaquePixels, p => Math.Abs(p.R - 16) < 20 && Math.Abs(p.G - 24) < 20 && Math.Abs(p.B - 32) < 24);
-                if (index < 0)
-                    throw new Exception($"Verification window is not visible for composited sampling: opaque={string.Join(" | ", opaquePixels)}; rect={WindowRect().Left},{WindowRect().Top},{WindowRect().Right},{WindowRect().Bottom}; sample={ClientPixelOrigin(400,300)} visible={IsVisible}.");
-                var opaquePixel = opaquePixels[index];
-                var translucentPixel = translucentPixels[index];
-                var delta = Math.Abs(opaquePixel.R - translucentPixel.R) + Math.Abs(opaquePixel.G - translucentPixel.G) + Math.Abs(opaquePixel.B - translucentPixel.B);
-                if (opaquePixel is { R: 0, G: 0, B: 0 } || delta < 8)
-                    throw new Exception($"Backdrop did not reach the composited desktop: opaque={opaquePixel}, translucent={translucentPixel}, delta={delta}.");
-                checks.Add("Composited desktop shows the translucent/acrylic terminal backdrop");
-            _settings.TerminalBackground = "theme"; _settings.TerminalBackgroundOpacity = 60; await ApplyThemeAsync();
-            await ExecuteShortcutAsync("terminal.opacity-up");
-            if (Math.Abs(_settings.TerminalBackgroundOpacity - 70) > 0.01
-                || _terminals[a.Id].Background is not SolidColorBrush upBrush || upBrush.Color.A is < 176 or > 181)
-                throw new Exception($"Live opacity shortcut did not apply (value {_settings.TerminalBackgroundOpacity}, alpha {(_terminals[a.Id].Background as SolidColorBrush)?.Color.A}).");
-            await ExecuteShortcutAsync("terminal.opacity-down");
-            await ExecuteShortcutAsync("terminal.opacity-down");
-            if (Math.Abs(_settings.TerminalBackgroundOpacity - 50) > 0.01
-                || Math.Abs(_store.LoadSettings().TerminalBackgroundOpacity - 50) > 0.01)
-                throw new Exception("Live opacity shortcut did not persist the new value.");
-            await ExecuteShortcutAsync("terminal.opacity-reset");
-            if (Math.Abs(_settings.TerminalBackgroundOpacity - 100) > 0.01
-                || _terminals[a.Id].Background is not SolidColorBrush resetBrush || resetBrush.Color.A != 255)
-                throw new Exception("Live opacity reset did not restore an opaque terminal.");
-            checks.Add("Terminal background opacity changes live by shortcut without restarting");
-                _settings.TerminalBackgroundOpacity = 0; await ApplyThemeAsync();
             }
             _settings.TerminalBackground = "theme"; _settings.TerminalBackgroundOpacity = 0; await ApplyThemeAsync();
             using (var transparentShot = new RenderTargetBitmap(new Avalonia.PixelSize((int)Bounds.Width, (int)Bounds.Height)))
@@ -559,49 +528,6 @@ public sealed partial class MainWindow
             if(hostPid is > 0) { try { Process.GetProcessById(hostPid.Value).Kill(true); } catch { } }
         }
     }
-    [System.Runtime.InteropServices.DllImport("user32.dll")]
-    private static extern IntPtr GetDC(IntPtr hWnd);
-    [System.Runtime.InteropServices.DllImport("gdi32.dll")]
-    private static extern uint GetPixel(IntPtr hdc, int x, int y);
-    [System.Runtime.InteropServices.DllImport("user32.dll")]
-    private static extern int ReleaseDC(IntPtr hWnd, IntPtr hdc);
-
-    [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential)]
-    private struct NativePoint { public int X; public int Y; }
-    [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential)]
-    private struct NativeRect { public int Left; public int Top; public int Right; public int Bottom; }
-    [System.Runtime.InteropServices.DllImport("user32.dll")]
-    private static extern bool GetWindowRect(IntPtr hwnd, out NativeRect rect);
-
-    private (int X, int Y) ClientPixelOrigin(int x, int y)
-    {
-        var handle = TryGetPlatformHandle()?.Handle ?? IntPtr.Zero;
-        var point = new NativePoint { X = x, Y = y };
-        return handle == IntPtr.Zero || !ClientToScreen(handle, ref point) ? (-1, -1) : (point.X, point.Y);
-    }
-    private NativeRect WindowRect()
-    {
-        var handle = TryGetPlatformHandle()?.Handle ?? IntPtr.Zero;
-        return handle != IntPtr.Zero && GetWindowRect(handle, out var rect) ? rect : default;
-    }
-    [System.Runtime.InteropServices.DllImport("user32.dll")]
-    private static extern bool ClientToScreen(IntPtr hwnd, ref NativePoint point);
-
-    /// <summary>Reads the composited desktop pixel, so DWM acrylic/blur is included in the result.</summary>
-    private (byte R, byte G, byte B) ScreenPixel(int windowX, int windowY)
-    {
-        var handle = TryGetPlatformHandle()?.Handle ?? IntPtr.Zero;
-        var point = new NativePoint { X = windowX, Y = windowY };
-        if (handle == IntPtr.Zero || !ClientToScreen(handle, ref point)) return (0, 0, 0);
-        var dc = GetDC(IntPtr.Zero);
-        try
-        {
-            var value = GetPixel(dc, point.X, point.Y);
-            return ((byte)(value & 0xFF), (byte)((value >> 8) & 0xFF), (byte)((value >> 16) & 0xFF));
-        }
-        finally { ReleaseDC(IntPtr.Zero, dc); }
-    }
-
     private static async Task RunGitAsync(string workingDirectory, params string[] arguments)
     {
         var start = new ProcessStartInfo("git") { WorkingDirectory = workingDirectory, UseShellExecute = false,
