@@ -51,10 +51,25 @@ public sealed partial class MainWindow : Window
 
     public MainWindow()
     {
+        // Transparency must be requested before the native window exists; changing the hint later
+        // is ignored by the Win32 backend (this was why the acrylic setting appeared to do nothing).
+        TransparencyLevelHint =
+        [
+            WindowTransparencyLevel.AcrylicBlur, WindowTransparencyLevel.Mica,
+            WindowTransparencyLevel.Blur, WindowTransparencyLevel.Transparent
+        ];
+        TransparencyBackgroundFallback = Brushes.Black;
+        Background = Brushes.Transparent;
         AvaloniaXamlLoader.Load(this);
         Opened += async (_, _) => await InitializeAsync();
         Closing += OnClosing;
         AddHandler(KeyDownEvent, OnKeyDown, RoutingStrategies.Tunnel);
+        // DWM can drop the accent policy after a state change; reapply it while translucent.
+        PropertyChanged += (_, args) =>
+        {
+            if (args.Property == WindowStateProperty)
+                Avalonia.Threading.Dispatcher.UIThread.Post(() => ApplyWindowsBackdrop(_settings.TerminalBackgroundOpacity < 99.5), Avalonia.Threading.DispatcherPriority.Background);
+        };
         _timer.Tick += async (_, _) => await RefreshAsync();
         _gitTimer.Tick += async (_, _) => await RefreshGitStatusAsync();
     }
@@ -643,13 +658,7 @@ public sealed partial class MainWindow : Window
         {
             // Windows Terminal style: the system composes a blurred backdrop and the translucent
             // terminal background tints it. Hints are ordered as a capability fallback chain.
-            TransparencyLevelHint = _settings.BackdropMaterial switch
-            {
-                "mica" => [WindowTransparencyLevel.Mica, WindowTransparencyLevel.AcrylicBlur, WindowTransparencyLevel.Blur, WindowTransparencyLevel.Transparent],
-                "blur" => [WindowTransparencyLevel.Blur, WindowTransparencyLevel.Transparent],
-                "transparent" => [WindowTransparencyLevel.Transparent],
-                _ => [WindowTransparencyLevel.AcrylicBlur, WindowTransparencyLevel.Blur, WindowTransparencyLevel.Transparent]
-            };
+            // The hint is fixed at construction time; only the painted surface and accent policy change.
             TransparencyBackgroundFallback = ResourceBrush("Canvas");
             Background = Brushes.Transparent;
             Application.Current.Resources["TerminalSurface"] = Brushes.Transparent;            Avalonia.Threading.Dispatcher.UIThread.Post(() =>
@@ -663,7 +672,6 @@ public sealed partial class MainWindow : Window
         }
         else
         {
-            TransparencyLevelHint = [WindowTransparencyLevel.None];
             TransparencyBackgroundFallback = ResourceBrush("Canvas");
             Background = ResourceBrush("Canvas");
             Application.Current.Resources["TerminalSurface"] = ResourceBrush("Surface");
@@ -729,7 +737,10 @@ public sealed partial class MainWindow : Window
         var canvas = (ResourceBrush("Canvas") as ISolidColorBrush)?.Color ?? Colors.Black;
         var alpha = (byte)Math.Round(Math.Clamp(_settings.TerminalBackgroundOpacity, 0, 100) / 100d * 200);
         var applied = WindowsBackdrop.Apply(handle, _settings.BackdropMaterial, alpha, canvas.R, canvas.G, canvas.B);
-        Log.Information("Win32 backdrop {Material} applied={Applied} alpha={Alpha}", _settings.BackdropMaterial, applied, alpha);
+        var state = WindowsBackdrop.ReadAccentState(handle);
+        var exStyle = WindowsBackdrop.ExtendedStyle(handle);
+        Log.Information("Win32 backdrop {Material} applied={Applied} accentState={State} exStyle=0x{ExStyle:X} layered={Layered} noRedirection={NoRedirection} alpha={Alpha}",
+            _settings.BackdropMaterial, applied, state, exStyle, (exStyle & 0x80000) != 0, (exStyle & 0x200000) != 0, alpha);
     }
 
     private void RefreshShortcuts() => _shortcuts = ShortcutMap.Resolve(_settings.Shortcuts);

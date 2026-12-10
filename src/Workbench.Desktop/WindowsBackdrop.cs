@@ -34,6 +34,33 @@ internal static class WindowsBackdrop
     [DllImport("user32.dll")]
     private static extern int SetWindowCompositionAttribute(IntPtr hwnd, ref WindowCompositionAttributeData data);
 
+    [DllImport("user32.dll")]
+    private static extern int GetWindowCompositionAttribute(IntPtr hwnd, ref WindowCompositionAttributeData data);
+
+    [DllImport("user32.dll", EntryPoint = "GetWindowLongPtrW")]
+    private static extern IntPtr GetWindowLongPtr(IntPtr hwnd, int index);
+
+    /// <summary>Extended window style; WS_EX_NOREDIRECTIONBITMAP (0x200000) means DirectComposition is in use.</summary>
+    public static long ExtendedStyle(IntPtr hwnd) => hwnd == IntPtr.Zero ? 0 : GetWindowLongPtr(hwnd, -20).ToInt64();
+    /// <summary>Reads back the accent state actually stored on the window (4 acrylic, 3 blur, 0 disabled).</summary>
+    public static int ReadAccentState(IntPtr hwnd)
+    {
+        if (hwnd == IntPtr.Zero || !OperatingSystem.IsWindows()) return -1;
+        var size = Marshal.SizeOf<AccentPolicy>();
+        var buffer = Marshal.AllocHGlobal(size);
+        try
+        {
+            var policy = new AccentPolicy();
+            Marshal.StructureToPtr(policy, buffer, false);
+            var data = new WindowCompositionAttributeData { Attribute = WcaAccentPolicy, Data = buffer, SizeOfData = size };
+            if (GetWindowCompositionAttribute(hwnd, ref data) == 0) return -1;
+            var result = Marshal.PtrToStructure<AccentPolicy>(data.Data);
+            return result.AccentState;
+        }
+        catch (Exception) { return -1; }
+        finally { Marshal.FreeHGlobal(buffer); }
+    }
+
     /// <summary>Returns true when the system accepted the accent policy.</summary>
     public static bool Apply(IntPtr hwnd, string material, byte alpha, byte red, byte green, byte blue)
     {
