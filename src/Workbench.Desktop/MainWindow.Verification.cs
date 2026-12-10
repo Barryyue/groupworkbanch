@@ -349,6 +349,18 @@ public sealed partial class MainWindow
             await UntilAsync(() => Task.FromResult(_sessions.Any(session => session.Id == b.Id && session.Name == "就地改名验证")));
             if (!_paneTitles.TryGetValue(b.Id, out var renamedTitle) || renamedTitle.Text != "就地改名验证")
                 throw new Exception("Inline terminal rename did not update the pane title.");
+            // The Enter path must commit through the real key route (not only the direct commit helper)
+            // and must leave the live process untouched.
+            var livePid = _sessions.First(session => session.Id == b.Id).Pid;
+            BeginPaneTitleEdit(b.Id);
+            var enterEditor = _paneTitleEditors[b.Id];
+            enterEditor.Text = "回车提交就地改名";
+            enterEditor.RaiseEvent(new KeyEventArgs { RoutedEvent = KeyDownEvent, Key = Key.Enter });
+            await Task.Delay(1200);
+            var entered = _sessions.FirstOrDefault(session => session.Id == b.Id);
+            if (entered is null || entered.Name != "回车提交就地改名" || entered.Pid != livePid || entered.State != "running")
+                throw new Exception($"Enter did not commit a live pane's inline rename in place. name={entered?.Name}; pid={entered?.Pid}; state={entered?.State}");
+            checks.Add("Enter commits a live pane's inline rename without restarting it");
             var paneMenu = _paneBorders[a.Id].ContextMenu;
             var paneMenuHeaders = paneMenu?.ItemsSource?.Cast<object>().Select(item => item is MenuItem menuItem ? menuItem.Header?.ToString() : null).ToArray() ?? [];
             if (paneMenu is null || !paneMenuHeaders.Contains("关闭终端") || !paneMenuHeaders.Contains("向右分屏") || !paneMenuHeaders.Contains("重启终端"))
@@ -494,6 +506,30 @@ public sealed partial class MainWindow
                 || beforeRecovery.Any(old => !_sessions.Any(s => s.Id == old.Id && s.Name == old.Name
                     && s.WorkingDirectory == old.WorkingDirectory && s.RestoredFromState && s.State == "exited")))
                 throw new Exception($"Host crash recovery mismatch. ExpectedTree={savedTree}; ActualTree={JsonSerializer.Serialize(_layout.Panes, DesktopJsonContext.Instance.PaneNode)}; Expected={string.Join(";", beforeRecovery.Select(s => $"{s.Id},{s.Name},{s.WorkingDirectory}"))}; Actual={string.Join(";", _sessions.Select(s => $"{s.Id},{s.Name},{s.WorkingDirectory},{s.State},{s.RestoredFromState}"))}");
+            // Real key routing in a restored pane: the pane-level "Enter restarts / Escape closes"
+            // handler tunnels before the inline title editor and used to steal both keys, so renaming
+            // a restored (exited) terminal restarted or closed it instead of committing the name.
+            var renameId = PaneLayout.SessionIds(_layout.Panes).First();
+            if (!_paneTitleEditors.TryGetValue(renameId, out var restoredEditor))
+                throw new Exception("A restored pane did not render an inline title editor.");
+            BeginPaneTitleEdit(renameId);
+            if (!restoredEditor.IsVisible) throw new Exception("Inline rename did not open in a restored pane.");
+            restoredEditor.Text = "崩溃恢复后就地改名";
+            restoredEditor.RaiseEvent(new KeyEventArgs { RoutedEvent = KeyDownEvent, Key = Key.Enter });
+            await Task.Delay(1500);
+            var committed = (await _client.ListAsync()).FirstOrDefault(s => s.Id == renameId);
+            if (committed is null || committed.Name != "崩溃恢复后就地改名" || committed.State != "exited" || committed.Pid != 0)
+                throw new Exception($"Enter in the inline title editor did not commit in place. name={committed?.Name}; state={committed?.State}; pid={committed?.Pid}");
+            if (!_paneTitleEditors.TryGetValue(renameId, out var escapeEditor))
+                throw new Exception("The renamed pane did not re-render its inline title editor.");
+            BeginPaneTitleEdit(renameId);
+            escapeEditor.Text = "不应保存";
+            escapeEditor.RaiseEvent(new KeyEventArgs { RoutedEvent = KeyDownEvent, Key = Key.Escape });
+            await Task.Delay(800);
+            var cancelled = (await _client.ListAsync()).FirstOrDefault(s => s.Id == renameId);
+            if (cancelled is null || cancelled.Name != "崩溃恢复后就地改名")
+                throw new Exception($"Escape in the inline title editor closed the restored session instead of cancelling the rename. name={cancelled?.Name}");
+            checks.Add("Enter and Escape in a restored pane's inline title editor commit or cancel without restarting or closing it");
             var recoveredWorkspace = WorkspaceLayout.Current(_layout)!;
             await RestartWorkspaceAsync(recoveredWorkspace);
             if (beforeRecovery.Any(old => !_sessions.Any(s => s.Id == old.Id && s.State == "running"

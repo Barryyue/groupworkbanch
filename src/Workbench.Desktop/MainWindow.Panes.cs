@@ -201,6 +201,10 @@ public sealed partial class MainWindow
                 border.AddHandler(KeyDownEvent, async (_, e) =>
                 {
                     if (e.KeyModifiers != KeyModifiers.None) return;
+                    // The inline title editor owns Enter/Escape while it is open. Tunneling reaches this
+                    // pane handler first, so without the guard Enter restarts the exited session (and
+                    // Escape closes it) instead of committing or cancelling the rename.
+                    if (_paneTitleEditors.TryGetValue(id, out var inlineEditor) && inlineEditor.IsVisible) return;
                     if (e.Key == Key.Enter) { e.Handled = true; await Guard(() => RestartSessionAsync(id)); }
                     else if (e.Key == Key.Escape) { e.Handled = true; await Guard(() => CloseSessionAsync(id)); }
                 }, RoutingStrategies.Tunnel);
