@@ -39,6 +39,7 @@ public sealed partial class MainWindow : Window
     private readonly HashSet<string> _collapsedProjectIds = new(StringComparer.Ordinal);
     private readonly HashSet<string> _collapsedWorkspaceIds = new(StringComparer.Ordinal);
     private CancellationTokenSource? _noticeDismissal;
+    private bool _backdropChecked;
     private Dictionary<string, (Key Key, KeyModifiers Modifiers)> _shortcuts = ShortcutMap.Resolve(null);
     private bool _quitting, _hostConnected;
     private DateTimeOffset _lastHostRetry;
@@ -651,7 +652,14 @@ public sealed partial class MainWindow : Window
             };
             TransparencyBackgroundFallback = ResourceBrush("Canvas");
             Background = Brushes.Transparent;
-            Application.Current.Resources["TerminalSurface"] = Brushes.Transparent;
+            Application.Current.Resources["TerminalSurface"] = Brushes.Transparent;            Avalonia.Threading.Dispatcher.UIThread.Post(() =>
+            {
+                ApplyWindowsBackdrop(translucent: true);
+                if (_backdropChecked) return;
+                _backdropChecked = true;
+                var actual = TopLevel.GetTopLevel(this)?.ActualTransparencyLevel;
+                Log.Information("Backdrop requested {Requested}, actual {Actual}", _settings.BackdropMaterial, actual);
+            }, Avalonia.Threading.DispatcherPriority.Background);
         }
         else
         {
@@ -659,6 +667,7 @@ public sealed partial class MainWindow : Window
             TransparencyBackgroundFallback = ResourceBrush("Canvas");
             Background = ResourceBrush("Canvas");
             Application.Current.Resources["TerminalSurface"] = ResourceBrush("Surface");
+            Avalonia.Threading.Dispatcher.UIThread.Post(() => ApplyWindowsBackdrop(translucent: false), Avalonia.Threading.DispatcherPriority.Background);
         }
         var colors = new[]{palette.Canvas,palette.Surface,palette.Raised,palette.Line,palette.Ink,palette.Muted,palette.Accent};
         var keys = new[]{"Canvas","Surface","Raised","Line","Ink","Muted","Accent"};
@@ -706,6 +715,23 @@ public sealed partial class MainWindow : Window
         _client.Dispose(); _tray?.Dispose();
     }
     private void Quit() { _quitting = true; Close(); }
+    /// <summary>Applies or clears the Win32 accent policy so Windows 10 also gets a blurred backdrop.</summary>
+    private void ApplyWindowsBackdrop(bool translucent)
+    {
+        if (!OperatingSystem.IsWindows()) return;
+        var handle = TryGetPlatformHandle()?.Handle ?? IntPtr.Zero;
+        if (handle == IntPtr.Zero) return;
+        if (!translucent || _settings.BackdropMaterial == "off")
+        {
+            WindowsBackdrop.Apply(handle, "off", 0, 0, 0, 0);
+            return;
+        }
+        var canvas = (ResourceBrush("Canvas") as ISolidColorBrush)?.Color ?? Colors.Black;
+        var alpha = (byte)Math.Round(Math.Clamp(_settings.TerminalBackgroundOpacity, 0, 100) / 100d * 200);
+        var applied = WindowsBackdrop.Apply(handle, _settings.BackdropMaterial, alpha, canvas.R, canvas.G, canvas.B);
+        Log.Information("Win32 backdrop {Material} applied={Applied} alpha={Alpha}", _settings.BackdropMaterial, applied, alpha);
+    }
+
     private void RefreshShortcuts() => _shortcuts = ShortcutMap.Resolve(_settings.Shortcuts);
     internal bool ShortcutMatches(string id, Key key, KeyModifiers modifiers) => ShortcutMap.Matches(_shortcuts, id, key, modifiers);
     private async void OnKeyDown(object? s,KeyEventArgs e)
