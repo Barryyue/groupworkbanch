@@ -11,7 +11,7 @@ namespace Workbench.Desktop;
 internal sealed class FormDialog : Window
 {
     public StackPanel Fields { get; } = new() { Spacing = 14 };
-    private readonly TextBlock _error = new() { Foreground = Brushes.IndianRed, TextWrapping = TextWrapping.Wrap };
+    private readonly TextBlock _error = new() { Foreground = Brushes.IndianRed, TextWrapping = TextWrapping.Wrap, IsVisible = false };
     private readonly StackPanel _actions = new() { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Spacing = 10 };
     private readonly Border _actionBar;
     public FormDialog(string title, double width = 560)
@@ -43,9 +43,9 @@ internal sealed class FormDialog : Window
         // The action bar sits outside the scroll area so Save/Reset stay visible in long forms.
         _actionBar = new Border
         {
-            Name = "DialogActionBar", IsVisible = false, BorderThickness = new Thickness(0, 1, 0, 0), Classes = { "dialog-rule" },
-            Padding = new Thickness(0, 12, 0, 0), Margin = new Thickness(24, 0, 24, 20),
-            Child = new StackPanel { Spacing = 8, Children = { _error, _actions } }
+            Name = "DialogActionBar", IsVisible = false, BorderThickness = new Thickness(0, 1, 0, 0), Classes = { "dialog-actions" },
+            Padding = new Thickness(0, 10, 0, 0), Margin = new Thickness(24, 0, 24, 16),
+            Child = new StackPanel { Spacing = 6, Children = { _error, _actions } }
         };
         var shell = new Grid { RowDefinitions = new RowDefinitions("*,Auto") };
         shell.Children.Add(new ScrollViewer { Content = outer, MaxHeight = 700 });
@@ -79,14 +79,14 @@ internal sealed class FormDialog : Window
         {
             var resetButton = new Button { Content = "重置", Classes = { "flat" }, HorizontalContentAlignment = HorizontalAlignment.Center,
                 Padding = new Thickness(16, 6) };
-            resetButton.Click += async (_, _) => { resetButton.IsEnabled = false; try { await reset(); _error.Text = ""; } catch (Exception ex) { _error.Text = ex.Message; } finally { resetButton.IsEnabled = true; } };
+            resetButton.Click += async (_, _) => { resetButton.IsEnabled = false; try { await reset(); _error.Text = ""; _error.IsVisible = false; } catch (Exception ex) { _error.Text = ex.Message; _error.IsVisible = true; } finally { resetButton.IsEnabled = true; } };
             _actions.Children.Add(resetButton);
         }
         var cancel = new Button { Content = "取消", Classes = { "flat" }, HorizontalAlignment = HorizontalAlignment.Right,
             HorizontalContentAlignment = HorizontalAlignment.Center, Padding = new Thickness(16, 6) };
         cancel.Click += (_, _) => Close(false);
         var ok = new Button { Content = label, Classes = { "accent" }, HorizontalAlignment = HorizontalAlignment.Right };
-        ok.Click += async (_, _) => { ok.IsEnabled = false; try { await save(); Close(true); } catch(Exception ex) { _error.Text = ex.Message; } finally { ok.IsEnabled = true; } };
+        ok.Click += async (_, _) => { ok.IsEnabled = false; try { await save(); Close(true); } catch(Exception ex) { _error.Text = ex.Message; _error.IsVisible = true; } finally { ok.IsEnabled = true; } };
         _actions.Children.Add(cancel); _actions.Children.Add(ok);
         _actionBar.IsVisible = true;
     }

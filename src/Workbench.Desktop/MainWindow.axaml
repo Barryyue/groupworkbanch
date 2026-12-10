@@ -51,7 +51,7 @@
       <Grid Grid.Column="1" Name="SidebarSplitter" Background="Transparent" Cursor="SizeWestEast" PointerPressed="SidebarSplitterPressed" PointerMoved="SidebarSplitterMoved" PointerReleased="SidebarSplitterReleased"><Border Name="SidebarDivider" Width="1" Background="{DynamicResource Line}" HorizontalAlignment="Center"/></Grid>
       <Grid Grid.Column="2" RowDefinitions="*,Auto">
         <Grid>
-          <Grid Name="TerminalArea" Background="{DynamicResource Canvas}" ColumnDefinitions="*" RowDefinitions="*"/>
+          <Grid Name="TerminalArea" Background="{DynamicResource TerminalSurface}" ColumnDefinitions="*" RowDefinitions="*"/>
           <StackPanel Name="Welcome" HorizontalAlignment="Center" VerticalAlignment="Center" MaxWidth="520" Spacing="20" Margin="36">
             <Image Source="avares://TermFold/Assets/app.png" Width="88" Height="88" HorizontalAlignment="Left"/>
             <TextBlock Text="新建工作区" FontSize="29" FontWeight="SemiBold"/>

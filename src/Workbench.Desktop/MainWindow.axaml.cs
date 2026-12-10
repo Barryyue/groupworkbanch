@@ -635,6 +635,21 @@ public sealed partial class MainWindow : Window
         var dark = _settings.Theme != "light";
         var palette = AppThemeCatalog.Resolve(_settings.ColorTheme, dark);
         Application.Current!.RequestedThemeVariant = dark ? ThemeVariant.Dark : ThemeVariant.Light;
+        // A translucent terminal only becomes visible when the surface behind it reaches the desktop.
+        // Windows supports a transparent top-level window; other platforms keep an opaque fallback.
+        var translucent = _settings.TerminalBackgroundOpacity < 99.5;
+        if (translucent && OperatingSystem.IsWindows())
+        {
+            TransparencyLevelHint = [WindowTransparencyLevel.Transparent];
+            Background = Brushes.Transparent;
+            Application.Current.Resources["TerminalSurface"] = Brushes.Transparent;
+        }
+        else
+        {
+            TransparencyLevelHint = [WindowTransparencyLevel.None];
+            Background = ResourceBrush("Canvas");
+            Application.Current.Resources["TerminalSurface"] = ResourceBrush("Surface");
+        }
         var colors = new[]{palette.Canvas,palette.Surface,palette.Raised,palette.Line,palette.Ink,palette.Muted,palette.Accent};
         var keys = new[]{"Canvas","Surface","Raised","Line","Ink","Muted","Accent"};
         for(var i=0;i<keys.Length;i++) { Application.Current.Resources[keys[i]] = new SolidColorBrush(Color.Parse(colors[i])); }

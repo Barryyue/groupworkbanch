@@ -206,9 +206,44 @@ public sealed partial class MainWindow
                     var pixel = new byte[4];
                     System.Runtime.InteropServices.Marshal.Copy(handle, pixel, 0, 4);
                     // #123456 at 50% over the surface colour, premultiplied BGRA.
-                    var expected = new[] { 62, 41, 21 };
-                    if (Math.Abs(pixel[0] - expected[0]) > 12 || Math.Abs(pixel[1] - expected[1]) > 12 || Math.Abs(pixel[2] - expected[2]) > 12)
-                        throw new Exception($"Terminal background transparency did not blend: sampled BGR={pixel[0]},{pixel[1]},{pixel[2]}.");
+                    if (OperatingSystem.IsWindows())
+                    {
+                        // #123456 at 50% over the desktop: premultiplied BGRA.
+                        var expectedPremultiplied = new[] { 43, 26, 9, 128 };
+                        for (var channel = 0; channel < 4; channel++)
+                            if (Math.Abs(pixel[channel] - expectedPremultiplied[channel]) > 12)
+                                throw new Exception($"Terminal background transparency did not blend: sampled BGRA={string.Join(',', pixel)}.");
+                    }
+                    else
+                    {
+                        var expected = new[] { 62, 41, 21 };
+                        if (Math.Abs(pixel[0] - expected[0]) > 12 || Math.Abs(pixel[1] - expected[1]) > 12 || Math.Abs(pixel[2] - expected[2]) > 12)
+                            throw new Exception($"Terminal background transparency did not blend: sampled BGR={pixel[0]},{pixel[1]},{pixel[2]}.");
+                    }
+                }
+                finally { System.Runtime.InteropServices.Marshal.FreeHGlobal(handle); }
+            }
+            _settings.TerminalBackground = "theme"; _settings.TerminalBackgroundOpacity = 0; await ApplyThemeAsync();
+            using (var transparentShot = new RenderTargetBitmap(new Avalonia.PixelSize((int)Bounds.Width, (int)Bounds.Height)))
+            {
+                transparentShot.Render(this);
+                var handle = System.Runtime.InteropServices.Marshal.AllocHGlobal(4);
+                try
+                {
+                    transparentShot.CopyPixels(new Avalonia.PixelRect(1100, 760, 1, 1), handle, 4, 4);
+                    var pixel = new byte[4];
+                    System.Runtime.InteropServices.Marshal.Copy(handle, pixel, 0, 4);
+                    if (OperatingSystem.IsWindows())
+                    {
+                        if (pixel[3] > 16)
+                            throw new Exception($"A fully transparent terminal is still opaque (alpha {pixel[3]}).");
+                    }
+                    else
+                    {
+                        var surface = (ResourceBrush("Surface") as SolidColorBrush)?.Color ?? Colors.Transparent;
+                        if (Math.Abs(pixel[0] - surface.B) > 8 || Math.Abs(pixel[1] - surface.G) > 8 || Math.Abs(pixel[2] - surface.R) > 8)
+                            throw new Exception($"A fully transparent terminal did not reveal the surface: sampled BGR={pixel[0]},{pixel[1]},{pixel[2]} surface={surface}.");
+                    }
                 }
                 finally { System.Runtime.InteropServices.Marshal.FreeHGlobal(handle); }
             }
