@@ -12,6 +12,8 @@ internal sealed class FormDialog : Window
 {
     public StackPanel Fields { get; } = new() { Spacing = 14 };
     private readonly TextBlock _error = new() { Foreground = Brushes.IndianRed, TextWrapping = TextWrapping.Wrap };
+    private readonly StackPanel _actions = new() { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Spacing = 10 };
+    private readonly Border _actionBar;
     public FormDialog(string title, double width = 560)
     {
         Title = title; Width = width; MaxHeight = 760; SizeToContent = SizeToContent.Height;
@@ -37,11 +39,21 @@ internal sealed class FormDialog : Window
         Grid.SetColumn(close, 1); header.Children.Add(heading); header.Children.Add(close);
         outer.Children.Add(header);
         outer.Children.Add(new Border { Height = 1, Classes = { "dialog-rule" } });
-        outer.Children.Add(Fields); outer.Children.Add(_error);
+        outer.Children.Add(Fields);
+        // The action bar sits outside the scroll area so Save/Reset stay visible in long forms.
+        _actionBar = new Border
+        {
+            Name = "DialogActionBar", IsVisible = false, BorderThickness = new Thickness(0, 1, 0, 0), Classes = { "dialog-rule" },
+            Padding = new Thickness(0, 12, 0, 0), Margin = new Thickness(24, 0, 24, 20),
+            Child = new StackPanel { Spacing = 8, Children = { _error, _actions } }
+        };
+        var shell = new Grid { RowDefinitions = new RowDefinitions("*,Auto") };
+        shell.Children.Add(new ScrollViewer { Content = outer, MaxHeight = 700 });
+        Grid.SetRow(_actionBar, 1); shell.Children.Add(_actionBar);
         Content = new Border
         {
             Classes = { "dialog-shell" }, BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(12),
-            Child = new ScrollViewer { Content = outer, MaxHeight = 740 }
+            Child = shell
         };
     }
     public TextBox Text(string label, string? value = null, string? hint = null, bool multiline = false)
@@ -60,15 +72,23 @@ internal sealed class FormDialog : Window
     public CheckBox Check(string label, bool value)
     { var input = new CheckBox { Content = label, IsChecked = value }; Fields.Children.Add(input); return input; }
     public void Note(string text) => Fields.Children.Add(new TextBlock { Text = text, TextWrapping = TextWrapping.Wrap, Foreground = Brushes.Gray, FontSize = 12 });
-    public void Actions(Func<Task> save, string label = "保存")
+    public void Actions(Func<Task> save, string label = "保存", Func<Task>? reset = null)
     {
-        var buttons = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Spacing = 10 };
+        _actions.Children.Clear();
+        if (reset is not null)
+        {
+            var resetButton = new Button { Content = "重置", Classes = { "flat" }, HorizontalContentAlignment = HorizontalAlignment.Center,
+                Padding = new Thickness(16, 6) };
+            resetButton.Click += async (_, _) => { resetButton.IsEnabled = false; try { await reset(); _error.Text = ""; } catch (Exception ex) { _error.Text = ex.Message; } finally { resetButton.IsEnabled = true; } };
+            _actions.Children.Add(resetButton);
+        }
         var cancel = new Button { Content = "取消", Classes = { "flat" }, HorizontalAlignment = HorizontalAlignment.Right,
             HorizontalContentAlignment = HorizontalAlignment.Center, Padding = new Thickness(16, 6) };
         cancel.Click += (_, _) => Close(false);
         var ok = new Button { Content = label, Classes = { "accent" }, HorizontalAlignment = HorizontalAlignment.Right };
         ok.Click += async (_, _) => { ok.IsEnabled = false; try { await save(); Close(true); } catch(Exception ex) { _error.Text = ex.Message; } finally { ok.IsEnabled = true; } };
-        buttons.Children.Add(cancel); buttons.Children.Add(ok); Fields.Children.Add(buttons);
+        _actions.Children.Add(cancel); _actions.Children.Add(ok);
+        _actionBar.IsVisible = true;
     }
     public static Dictionary<string,string> ParseEnvironment(string? text)
     {

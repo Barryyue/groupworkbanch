@@ -45,6 +45,13 @@ public sealed partial class MainWindow
             if (await dialogResult) throw new Exception("Escape did not cancel and close dialog.");
             if (settingsDialog.GetLogicalDescendants().OfType<AtomUI.Desktop.Controls.Button>().Any())
                 throw new Exception("Settings dialog still mixes AtomUI buttons with the flat button style.");
+            var actionBar = settingsDialog.GetLogicalDescendants().OfType<Border>().FirstOrDefault(border => border.Name == "DialogActionBar")
+                ?? throw new Exception("Settings dialog has no pinned action bar.");
+            if (!actionBar.IsVisible || Grid.GetRow(actionBar) != 1)
+                throw new Exception("Settings dialog action bar is not pinned outside the scroll area.");
+            var actionLabels = actionBar.GetLogicalDescendants().OfType<Button>().Select(button => button.Content?.ToString()).ToArray();
+            if (!actionLabels.Contains("保存") || !actionLabels.Contains("重置"))
+                throw new Exception("Settings action bar is missing Save or Reset.");
             checks.Add("Settings dialog has no native decorations and Escape closes it");
             var windowControls = C<StackPanel>("WindowControls").Children.OfType<Avalonia.Controls.Button>().ToArray();
             var glyphs = windowControls.Select(button => button.GetVisualDescendants().OfType<Avalonia.Controls.Shapes.Path>().FirstOrDefault()).ToArray();
@@ -189,6 +196,25 @@ public sealed partial class MainWindow
             _settings.TerminalBackground = "#123456"; _settings.TerminalBackgroundOpacity = 50; await ApplyThemeAsync();
             if(_terminals[a.Id].Background is not SolidColorBrush terminalBrush || terminalBrush.Color.A is < 126 or > 129 || terminalBrush.Color.R != 0x12 || terminalBrush.Color.G != 0x34 || terminalBrush.Color.B != 0x56)
                 throw new Exception("Terminal background color/opacity was not applied.");
+            using (var opacityShot = new RenderTargetBitmap(new Avalonia.PixelSize((int)Bounds.Width, (int)Bounds.Height)))
+            {
+                opacityShot.Render(this);
+                var handle = System.Runtime.InteropServices.Marshal.AllocHGlobal(4);
+                try
+                {
+                    opacityShot.CopyPixels(new Avalonia.PixelRect(1100, 760, 1, 1), handle, 4, 4);
+                    var pixel = new byte[4];
+                    System.Runtime.InteropServices.Marshal.Copy(handle, pixel, 0, 4);
+                    // #123456 at 50% over the surface colour, premultiplied BGRA.
+                    var expected = new[] { 62, 41, 21 };
+                    if (Math.Abs(pixel[0] - expected[0]) > 12 || Math.Abs(pixel[1] - expected[1]) > 12 || Math.Abs(pixel[2] - expected[2]) > 12)
+                        throw new Exception($"Terminal background transparency did not blend: sampled BGR={pixel[0]},{pixel[1]},{pixel[2]}.");
+                }
+                finally { System.Runtime.InteropServices.Marshal.FreeHGlobal(handle); }
+            }
+            _settings.TerminalBackground = "theme"; _settings.TerminalBackgroundOpacity = 40; await ApplyThemeAsync();
+            if (_terminals[a.Id].Background is not SolidColorBrush themeBrush || themeBrush.Color.A is < 100 or > 104)
+                throw new Exception($"Theme background ignored the opacity setting (alpha {(_terminals[a.Id].Background as SolidColorBrush)?.Color.A}).");
             _settings.TerminalBackground = "theme"; _settings.TerminalBackgroundOpacity = 100; await ApplyThemeAsync();
             checks.Add("Terminal background color and transparency apply live");
             var originalColorTheme = _settings.ColorTheme;

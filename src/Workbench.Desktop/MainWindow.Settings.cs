@@ -80,6 +80,18 @@ public sealed partial class MainWindow
                 GlobalEnvironment = FormDialog.ParseEnvironment(env.Text)
             };
             _store.SaveSettings(updated); _settings = updated; RefreshShortcuts(); await ApplyThemeAsync(); RenderNavigation();
+        }, "保存", () =>
+        {
+            // Reset only the editor to defaults; projects, tools and sessions are untouched.
+            colorTheme.SelectedIndex = AppThemeCatalog.IndexOf(AppThemeCatalog.Default.Id);
+            theme.SelectedIndex = 0;
+            shell.SelectedIndex = Math.Max(0, Array.IndexOf(shellChoices, OperatingSystem.IsWindows() ? "PowerShell" : "bash"));
+            font.Text = "Cascadia Mono"; size.Text = "14";
+            terminalBackground.Text = "theme"; terminalOpacity.Text = "100";
+            tray.IsChecked = true; closeOnExit.SelectedIndex = 0; restore.SelectedIndex = 0;
+            confirmClose.IsChecked = true; sidebarTerminals.IsChecked = false;
+            replay.IsChecked = true; logging.IsChecked = false; proxy.Text = ""; env.Text = "";
+            return Task.CompletedTask;
         });
         return d;
     }

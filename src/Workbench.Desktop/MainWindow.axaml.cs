@@ -319,11 +319,13 @@ public sealed partial class MainWindow : Window
     private IBrush ResourceBrush(string key) => (IBrush)Application.Current!.Resources[key]!;
     private IBrush TerminalBackgroundBrush()
     {
-        var value = _settings.TerminalBackground;
-        if (string.IsNullOrWhiteSpace(value) || value.Equals("theme", StringComparison.OrdinalIgnoreCase)
-            || !System.Text.RegularExpressions.Regex.IsMatch(value, @"^#[0-9A-Fa-f]{6}$")) return ResourceBrush("Canvas");
-        var color = Color.Parse(value);
         var opacity = double.IsFinite(_settings.TerminalBackgroundOpacity) ? Math.Clamp(_settings.TerminalBackgroundOpacity, 0, 100) / 100d : 1d;
+        var value = _settings.TerminalBackground;
+        // "theme" used to return the opaque Canvas brush, so the opacity slider did nothing in the default mode.
+        var color = string.IsNullOrWhiteSpace(value) || value.Equals("theme", StringComparison.OrdinalIgnoreCase)
+            || !System.Text.RegularExpressions.Regex.IsMatch(value, @"^#[0-9A-Fa-f]{6}$")
+                ? (ResourceBrush("Canvas") as ISolidColorBrush)?.Color ?? Colors.Transparent
+                : Color.Parse(value);
         return new SolidColorBrush(Color.FromArgb((byte)Math.Round(opacity * 255), color.R, color.G, color.B));
     }
     private void SaveWorkspaceSnapshot() => WorkspaceLayout.Capture(_layout);
