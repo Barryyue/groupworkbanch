@@ -18,9 +18,9 @@
           <Button Name="SettingsButton" Classes="title-icon" Click="SettingsClick" ToolTip.Tip="设置" AutomationProperties.Name="设置"><Path Data="M1,4 H15 M1,12 H15 M6,1 A3,3 0 1 1 6,7 A3,3 0 1 1 6,1 M10,9 A3,3 0 1 1 10,15 A3,3 0 1 1 10,9"/></Button>
         </StackPanel>
         <StackPanel Grid.Column="3" Name="WindowControls" Orientation="Horizontal" Spacing="0" HorizontalAlignment="Right" VerticalAlignment="Center" Classes="window-controls">
-          <Button Click="MinimizeWindowClick" ToolTip.Tip="最小化" AutomationProperties.Name="最小化"><Path Data="M1,5.5 H9" Width="10" Height="10"/></Button>
-          <Button Name="MaximizeWindowButton" Click="ToggleMaximizeWindowClick" ToolTip.Tip="最大化" AutomationProperties.Name="最大化或还原"><Path Name="MaximizeWindowIcon" Data="M1.5,1.5 H8.5 V8.5 H1.5 Z" Width="10" Height="10"/></Button>
-          <Button Name="CloseWindowButton" Classes="window-close" Click="CloseWindowClick" ToolTip.Tip="收起到托盘（后台会话继续）" AutomationProperties.Name="收起到托盘"><Path Data="M1.5,1.5 L8.5,8.5 M8.5,1.5 L1.5,8.5" Width="10" Height="10"/></Button>
+          <Button Click="MinimizeWindowClick" ToolTip.Tip="最小化" AutomationProperties.Name="最小化"><Path Data="M0.5,5 H9.5" Width="10" Height="10"/></Button>
+          <Button Name="MaximizeWindowButton" Click="ToggleMaximizeWindowClick" ToolTip.Tip="最大化" AutomationProperties.Name="最大化或还原"><Path Name="MaximizeWindowIcon" Data="M0.5,0.5 H9.5 V9.5 H0.5 Z" Width="10" Height="10"/></Button>
+          <Button Name="CloseWindowButton" Classes="window-close" Click="CloseWindowClick" ToolTip.Tip="收起到托盘（后台会话继续）" AutomationProperties.Name="收起到托盘"><Path Data="M0.5,0.5 L9.5,9.5 M9.5,0.5 L0.5,9.5" Width="10" Height="10"/></Button>
         </StackPanel>
       </Grid>
     </Border>

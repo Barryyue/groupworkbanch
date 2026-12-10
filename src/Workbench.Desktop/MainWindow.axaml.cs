@@ -464,8 +464,8 @@ public sealed partial class MainWindow : Window
         return string.IsNullOrWhiteSpace(name) ? project.Name : name;
     }
     internal static string MaximizeGlyph(bool maximized) => maximized
-        ? "M3.5,1.5 H8.5 V6.5 H3.5 Z M1.5,3.5 H6.5 V8.5 H1.5 Z"
-        : "M1.5,1.5 H8.5 V8.5 H1.5 Z";
+        ? "M4,0.5 H9.5 V6 H4 Z M0.5,4 H6 V9.5 H0.5 Z"
+        : "M0.5,0.5 H9.5 V9.5 H0.5 Z";
     private void TitleBarPointerPressed(object? sender, PointerPressedEventArgs e)
     {
         if (!e.GetCurrentPoint(this).Properties.IsLeftButtonPressed) return;

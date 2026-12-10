@@ -70,8 +70,10 @@ public sealed partial class MainWindow
             if (windowControls.Length != 3 || glyphs.Any(glyph => glyph?.Data is null || glyph.StrokeThickness <= 0 || glyph.Stroke is null))
                 throw new Exception("Window controls are not stroked vector icons.");
             var minimizeBounds = glyphs[0]!.Data!.Bounds; var closeBounds = glyphs[2]!.Data!.Bounds;
-            if (minimizeBounds.Height != 0 || minimizeBounds.Width <= 0 || closeBounds.Width <= 0 || Math.Abs(closeBounds.Width - closeBounds.Height) > 0.01)
+            if (minimizeBounds.Height != 0 || minimizeBounds.Width < 8 || closeBounds.Width <= 0 || Math.Abs(closeBounds.Width - closeBounds.Height) > 0.01)
                 throw new Exception("Minimize and close glyphs do not match the expected line shapes.");
+            if (glyphs.Any(glyph => glyph!.Stretch != Avalonia.Media.Stretch.None))
+                throw new Exception("Window control glyphs must be drawn 1:1 so the zero-height minimize line cannot collapse under stretch.");
             var maximizeIcon = this.FindControl<Avalonia.Controls.Shapes.Path>("MaximizeWindowIcon")
                 ?? throw new Exception("Maximize icon is missing.");
             var normalGlyph = Geometry.Parse(MaximizeGlyph(false));
