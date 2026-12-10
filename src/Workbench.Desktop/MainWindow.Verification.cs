@@ -247,6 +247,20 @@ public sealed partial class MainWindow
                 }
                 finally { System.Runtime.InteropServices.Marshal.FreeHGlobal(handle); }
             }
+            if (OperatingSystem.IsWindows())
+            {
+                _settings.TerminalBackground = "theme"; _settings.TerminalBackgroundOpacity = 50;
+                _settings.BackdropMaterial = "acrylic"; await ApplyThemeAsync();
+                if (TransparencyLevelHint?.Contains(WindowTransparencyLevel.AcrylicBlur) != true || Background is not ISolidColorBrush acrylicBackground || acrylicBackground.Color.A != 0)
+                    throw new Exception("Acrylic backdrop was not requested for a translucent terminal.");
+                _settings.BackdropMaterial = "mica"; await ApplyThemeAsync();
+                if (TransparencyLevelHint?.Contains(WindowTransparencyLevel.Mica) != true)
+                    throw new Exception("Mica backdrop was not requested.");
+                _settings.BackdropMaterial = "off"; await ApplyThemeAsync();
+                if (TransparencyLevelHint is null || !TransparencyLevelHint.Contains(WindowTransparencyLevel.None))
+                    throw new Exception("Turning the backdrop off did not disable window transparency.");
+                _settings.BackdropMaterial = "acrylic";
+            }
             _settings.TerminalBackground = "theme"; _settings.TerminalBackgroundOpacity = 40; await ApplyThemeAsync();
             if (_terminals[a.Id].Background is not SolidColorBrush themeBrush || themeBrush.Color.A is < 100 or > 104)
                 throw new Exception($"Theme background ignored the opacity setting (alpha {(_terminals[a.Id].Background as SolidColorBrush)?.Color.A}).");

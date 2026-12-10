@@ -638,15 +638,25 @@ public sealed partial class MainWindow : Window
         // A translucent terminal only becomes visible when the surface behind it reaches the desktop.
         // Windows supports a transparent top-level window; other platforms keep an opaque fallback.
         var translucent = _settings.TerminalBackgroundOpacity < 99.5;
-        if (translucent && OperatingSystem.IsWindows())
+        if (translucent && OperatingSystem.IsWindows() && _settings.BackdropMaterial != "off")
         {
-            TransparencyLevelHint = [WindowTransparencyLevel.Transparent];
+            // Windows Terminal style: the system composes a blurred backdrop and the translucent
+            // terminal background tints it. Hints are ordered as a capability fallback chain.
+            TransparencyLevelHint = _settings.BackdropMaterial switch
+            {
+                "mica" => [WindowTransparencyLevel.Mica, WindowTransparencyLevel.AcrylicBlur, WindowTransparencyLevel.Blur, WindowTransparencyLevel.Transparent],
+                "blur" => [WindowTransparencyLevel.Blur, WindowTransparencyLevel.Transparent],
+                "transparent" => [WindowTransparencyLevel.Transparent],
+                _ => [WindowTransparencyLevel.AcrylicBlur, WindowTransparencyLevel.Blur, WindowTransparencyLevel.Transparent]
+            };
+            TransparencyBackgroundFallback = ResourceBrush("Canvas");
             Background = Brushes.Transparent;
             Application.Current.Resources["TerminalSurface"] = Brushes.Transparent;
         }
         else
         {
             TransparencyLevelHint = [WindowTransparencyLevel.None];
+            TransparencyBackgroundFallback = ResourceBrush("Canvas");
             Background = ResourceBrush("Canvas");
             Application.Current.Resources["TerminalSurface"] = ResourceBrush("Surface");
         }

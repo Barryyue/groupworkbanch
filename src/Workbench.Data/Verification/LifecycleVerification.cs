@@ -15,6 +15,14 @@ internal static class LifecycleVerification
         store.SaveSettings(new() { ShowSidebarTerminals = true });
         check(new WorkbenchStore(store.DataDirectory).LoadSettings().ShowSidebarTerminals, "sidebar terminal node setting persists across reopen");        check(!defaults.SidebarCollapsed, "sidebar starts expanded");
         check(Math.Abs(defaults.SidebarWidth - 248) < 0.01, "sidebar starts at its default width");
+        check(defaults.BackdropMaterial == "acrylic", "backdrop material defaults to acrylic");
+        store.SaveSettings(new() { BackdropMaterial = "mica" });
+        check(new WorkbenchStore(store.DataDirectory).LoadSettings().BackdropMaterial == "mica", "backdrop material persists across reopen");
+        var beforeBackdrop = JsonSerializer.Serialize(store.LoadSnapshot());
+        ExpectArgument(() => store.SaveSettings(new() { BackdropMaterial = "glass" }));
+        ExpectArgument(() => store.SaveSettings(new() { BackdropMaterial = "" }));
+        check(JsonSerializer.Serialize(store.LoadSnapshot()) == beforeBackdrop, "invalid backdrop materials leave SQLite unchanged");
+        store.SaveSettings(new());
         store.SaveSettings(new() { SidebarWidth = 312 });
         check(Math.Abs(new WorkbenchStore(store.DataDirectory).LoadSettings().SidebarWidth - 312) < 0.01, "sidebar width persists across reopen");
         var beforeSidebar = JsonSerializer.Serialize(store.LoadSnapshot());

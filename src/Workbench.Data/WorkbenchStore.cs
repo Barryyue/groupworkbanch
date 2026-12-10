@@ -283,6 +283,7 @@ public sealed class WorkbenchStore
         if (!double.IsFinite(value.FontSize) || value.FontSize <= 0) throw new ArgumentException("FontSize must be positive and finite.");
         if (!double.IsFinite(value.TerminalBackgroundOpacity) || value.TerminalBackgroundOpacity is < 0 or > 100) throw new ArgumentException("TerminalBackgroundOpacity must be between 0 and 100.");
         if (!double.IsFinite(value.SidebarWidth) || value.SidebarWidth is < 160 or > 480) throw new ArgumentException("SidebarWidth must be between 160 and 480.");
+        if (value.BackdropMaterial is not ("acrylic" or "mica" or "blur" or "transparent" or "off")) throw new ArgumentException("BackdropMaterial must be acrylic, mica, blur, transparent or off.");
         if (value.TerminalBackground is null || (value.TerminalBackground != "theme" && !System.Text.RegularExpressions.Regex.IsMatch(value.TerminalBackground, @"^#[0-9A-Fa-f]{6}$"))) throw new ArgumentException("TerminalBackground must be theme or #RRGGBB.");
         ArgumentException.ThrowIfNullOrWhiteSpace(value.FontFamily); ArgumentNullException.ThrowIfNull(value.GlobalProxy);
         ValidateEnvironment(value.GlobalEnvironment);

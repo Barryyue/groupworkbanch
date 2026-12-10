@@ -26,6 +26,11 @@ public sealed partial class MainWindow
         var size = d.Text("终端字号",_settings.FontSize.ToString(System.Globalization.CultureInfo.InvariantCulture));
         var terminalBackground = d.Text("终端背景色",_settings.TerminalBackground,"theme 或 #RRGGBB");
         var terminalOpacity = d.Text("终端背景不透明度 %",_settings.TerminalBackgroundOpacity.ToString(System.Globalization.CultureInfo.InvariantCulture),"0 为透明，100 为不透明");
+        var backdropModes = new[] { "acrylic", "mica", "blur", "transparent", "off" };
+        var backdrop = d.Select("窗口透明材质（不透明度 < 100% 时生效）",
+            new[] { "亚克力（Windows Terminal 风格）", "云母", "模糊", "纯透明", "关闭" },
+            Math.Max(0, Array.IndexOf(backdropModes, _settings.BackdropMaterial)));
+        d.Note("亚克力/云母/模糊由 Windows 合成器绘制；系统不支持时按顺序回退到模糊、纯透明或面板底色。");
         var tray = d.Check("关闭窗口时收起到托盘",_settings.CloseToTray);
         var exitModes = new[] { "graceful", "always", "never" };
         var closeOnExit = d.Select("进程退出后", new[] { "正常退出关闭，错误退出保留", "总是关闭", "总是保留" }, Math.Max(0, Array.IndexOf(exitModes, _settings.CloseOnExit)));
@@ -76,6 +81,7 @@ public sealed partial class MainWindow
                 CloseOnExit = exitModes[Math.Clamp(closeOnExit.SelectedIndex, 0, 2)], RestoreOnHostRestart = restoreModes[Math.Clamp(restore.SelectedIndex, 0, 2)],
                 ConfirmCloseRunningSessions = confirmClose.IsChecked == true,
                 ShowSidebarTerminals = sidebarTerminals.IsChecked == true,
+                BackdropMaterial = backdropModes[Math.Clamp(backdrop.SelectedIndex, 0, backdropModes.Length - 1)],
                 LogEnabled = logging.IsChecked == true, GlobalProxy = proxy.Text?.Trim() ?? "",
                 GlobalEnvironment = FormDialog.ParseEnvironment(env.Text)
             };
@@ -87,7 +93,7 @@ public sealed partial class MainWindow
             theme.SelectedIndex = 0;
             shell.SelectedIndex = Math.Max(0, Array.IndexOf(shellChoices, OperatingSystem.IsWindows() ? "PowerShell" : "bash"));
             font.Text = "Cascadia Mono"; size.Text = "14";
-            terminalBackground.Text = "theme"; terminalOpacity.Text = "100";
+            terminalBackground.Text = "theme"; terminalOpacity.Text = "100"; backdrop.SelectedIndex = 0;
             tray.IsChecked = true; closeOnExit.SelectedIndex = 0; restore.SelectedIndex = 0;
             confirmClose.IsChecked = true; sidebarTerminals.IsChecked = false;
             replay.IsChecked = true; logging.IsChecked = false; proxy.Text = ""; env.Text = "";

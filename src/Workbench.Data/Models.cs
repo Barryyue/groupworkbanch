@@ -44,6 +44,8 @@ public sealed class AppSettings
     public bool SidebarCollapsed { get; set; }
     /// <summary>Width of the left dock in device-independent pixels.</summary>
     public double SidebarWidth { get; set; } = 248;
+    /// <summary>Windows backdrop used when the terminal background is translucent: acrylic, mica, blur, transparent or off.</summary>
+    public string BackdropMaterial { get; set; } = "acrylic";
     /// <summary>Command id → key gesture overrides. Empty keeps the built-in defaults.</summary>
     public Dictionary<string, string> Shortcuts { get; set; } = new(StringComparer.Ordinal);
     public bool ReplayEnabled { get; set; } = true;
