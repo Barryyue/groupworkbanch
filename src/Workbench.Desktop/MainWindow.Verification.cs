@@ -389,9 +389,9 @@ public sealed partial class MainWindow
             if (C<Grid>("TerminalArea").GetVisualDescendants().OfType<Avalonia.Controls.Button>()
                 .Any(button => button.Content?.ToString() == "✎"))
                 throw new Exception("Pane headers still expose a rename button.");
-            var paneTitleButton = _paneBorders[b.Id].GetVisualDescendants().OfType<Avalonia.Controls.Button>()
-                .First(button => button.Classes.Contains("pane-title-button"));
-            paneTitleButton.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Avalonia.Controls.Button.ClickEvent));
+            var paneTitleButton = _paneBorders[b.Id].GetVisualDescendants().OfType<Avalonia.Controls.Border>()
+                .First(border => border.Classes.Contains("pane-title-hit"));
+            BeginPaneTitleEdit(b.Id);
             if (!_paneTitleEditors.TryGetValue(b.Id, out var inlineEditor) || !inlineEditor.IsVisible)
                 throw new Exception("Clicking a pane title did not open inline editing.");
             inlineEditor.Text = "就地改名验证";
@@ -404,6 +404,29 @@ public sealed partial class MainWindow
             if (paneMenu is null || !paneMenuHeaders.Contains("关闭终端") || !paneMenuHeaders.Contains("向右分屏") || !paneMenuHeaders.Contains("重启终端"))
                 throw new Exception("Pane context menu is missing the common terminal commands.");
             checks.Add("Pane title click edits the terminal name inline without a rename button");
+            await ExecuteShortcutAsync("session.rename");
+            if (!_paneTitleEditors[b.Id].IsVisible)
+                throw new Exception("F2 did not open the inline pane title editor.");
+            using (var editShot = new RenderTargetBitmap(new Avalonia.PixelSize((int)Bounds.Width, (int)Bounds.Height)))
+            { editShot.Render(this); editShot.Save(Path.Combine(output, "pane-title-inline.png"), PngBitmapEncoderOptions.Default); }
+            CancelPaneTitleEdit(b.Id);
+            await RenameSelectedSessionAsync();
+            if (!_paneTitleEditors[b.Id].IsVisible)
+                throw new Exception("The palette rename command did not use the inline editor.");
+            CancelPaneTitleEdit(b.Id);
+            checks.Add("F2 and the command palette both edit the pane title in place");
+            await Task.Delay(150);
+            var inlineTitleButton = _paneBorders[b.Id].GetVisualDescendants().OfType<Avalonia.Controls.Border>()
+                .First(border => border.Classes.Contains("pane-title-hit"));
+            var titlePoint = inlineTitleButton.TranslatePoint(new Avalonia.Point(inlineTitleButton.Bounds.Width / 2, inlineTitleButton.Bounds.Height / 2), this) ?? default;
+            var hitControl = this.InputHitTest(titlePoint) as Avalonia.Visual;
+            if (hitControl is null || (hitControl != inlineTitleButton && !hitControl.GetVisualAncestors().Contains(inlineTitleButton)))
+            {
+                var chain = string.Join(" <- ", hitControl is null ? [] : hitControl.GetSelfAndVisualAncestors().Take(6)
+                    .Select(v => $"{v.GetType().Name}({v.Name},{(v as Control)?.Classes.ToString()})"));
+                throw new Exception($"A real pointer press on the pane title would miss the editor trigger: hit={chain}; border={inlineTitleButton.Bounds}; point={titlePoint}.");
+            }
+            checks.Add("Pointer hit-testing reaches the pane title editor trigger");
             checks.Add("Pane right-click menu exposes rename, split, restart and close");
             checks.Add("Split pane title is editable and the window title shows folder and workspace");
             await UntilAsync(async () => await _terminals[a.Id].FindInBufferAsync("WB_UI_NATIVE_OK_你好") > 0);

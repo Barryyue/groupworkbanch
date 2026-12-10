@@ -291,6 +291,11 @@ public sealed partial class MainWindow : Window
                         if (session.Id == _layout.SelectedSessionId) sessionButton.Classes.Add("active");
                         ToolTip.SetTip(sessionButton, $"{session.Executable}\n{session.WorkingDirectory}\n{session.State}");
                         sessionButton.Click += async (_, _) => await SelectSessionAsync(session);
+                        sessionButton.AddHandler(PointerPressedEvent, (_, e) =>
+                        {
+                            if (e.ClickCount != 2) return;
+                            e.Handled = true; ActivatePane(session.Id); BeginPaneTitleEdit(session.Id);
+                        }, RoutingStrategies.Tunnel);
                         list.Children.Add(sessionButton);
                     }
                 }
@@ -582,7 +587,18 @@ public sealed partial class MainWindow : Window
     private async void VerticalSplitClick(object? s, RoutedEventArgs e) => await Guard(() => CreateShellAsync("vertical"));
     private async void HorizontalSplitClick(object? s, RoutedEventArgs e) => await Guard(() => CreateShellAsync("horizontal"));
     private async void SingleClick(object? sender,RoutedEventArgs e) => await Guard(SinglePaneAsync);
-    private Task RenameSelectedSessionAsync() => Session is { } selected ? RenameSessionAsync(selected.Id) : Task.CompletedTask;
+    private Task RenameSelectedSessionAsync()
+    {
+        if (Session is not { } selected) return Task.CompletedTask;
+        // Prefer the inline pane editor; the dialog is only a fallback when no pane is rendered.
+        if (_paneTitleEditors.ContainsKey(selected.Id))
+        {
+            ActivatePane(selected.Id);
+            BeginPaneTitleEdit(selected.Id);
+            return Task.CompletedTask;
+        }
+        return RenameSessionAsync(selected.Id);
+    }
     private async Task RenameSessionAsync(string sessionId)
     {
         var session = _sessions.FirstOrDefault(s => s.Id == sessionId);

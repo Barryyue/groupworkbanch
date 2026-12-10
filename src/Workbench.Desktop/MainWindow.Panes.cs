@@ -150,25 +150,34 @@ public sealed partial class MainWindow
             _paneTitles[id] = title;
             var editor = new TextBox { IsVisible = false, Classes = { "pane-title" }, MaxWidth = 340 };
             _paneTitleEditors[id] = editor;
-            var titleButton = new Button
+            // A transparent Border is a reliable hit target; a Button template's transparent
+            // content area was not, which is why clicks on the title used to do nothing.
+            var titleButton = new Border
             {
-                Content = title, Classes = { "pane-title-button" }, VerticalAlignment = VerticalAlignment.Center,
-                Padding = new Thickness(2, 0), Cursor = new Cursor(StandardCursorType.Hand)
+                Child = title, Classes = { "pane-title-hit" }, Background = Avalonia.Media.Brushes.Transparent,
+                Padding = new Thickness(2, 0), VerticalAlignment = VerticalAlignment.Center,
+                Cursor = new Cursor(StandardCursorType.Hand)
             };
             ToolTip.SetTip(titleButton, "点击标题或按 F2 重命名此终端");
-            titleButton.Click += (_, _) => BeginPaneTitleEdit(id);
+            titleButton.AddHandler(PointerPressedEvent, (_, e) =>
+            {
+                if (e.ClickCount != 1) return;
+                e.Handled = true; BeginPaneTitleEdit(id);
+            }, RoutingStrategies.Tunnel);
             editor.KeyDown += async (_, e) =>
             {
                 if (e.Key == Key.Enter) { e.Handled = true; await CommitPaneTitleAsync(id, editor); }
                 else if (e.Key == Key.Escape) { e.Handled = true; CancelPaneTitleEdit(id); }
             };
             editor.LostFocus += async (_, _) => await CommitPaneTitleAsync(id, editor);
-            var titleHost = new Grid();
-            titleHost.Children.Add(titleButton); titleHost.Children.Add(editor);
+            // Button and editor share the same header cell; only one is visible, so pointer
+            // hit-testing always lands on the interactive control instead of an overlay Grid.
             var tool = _tools.FirstOrDefault(t => string.Equals(Path.GetFileNameWithoutExtension(t.Executable), Path.GetFileNameWithoutExtension(session.Executable), StringComparison.OrdinalIgnoreCase));
             var dot = new Border { Width = 7, Height = 7, CornerRadius = new CornerRadius(4), Margin = new Thickness(0, 0, 7, 0), VerticalAlignment = VerticalAlignment.Center };
             dot.Background = Color.TryParse(tool?.Color ?? "#7C8CFF", out var color) ? new SolidColorBrush(color) : ResourceBrush("Accent");
-            header.Children.Add(dot); Grid.SetColumn(titleHost, 1); header.Children.Add(titleHost);
+            header.Children.Add(dot);
+            Grid.SetColumn(titleButton, 1); header.Children.Add(titleButton);
+            Grid.SetColumn(editor, 1); header.Children.Add(editor);
             var menuButton = new Button { Content = new Avalonia.Controls.Shapes.Path { Data = Avalonia.Media.Geometry.Parse("M4,9 H4.01 M11,9 H11.01 M18,9 H18.01"), Width = 20, Height = 12, Stretch = Avalonia.Media.Stretch.Uniform, StrokeThickness = 2, StrokeLineCap = Avalonia.Media.PenLineCap.Round }, Classes = { "status-icon" } };
             ToolTip.SetTip(menuButton, "终端操作：重命名、分屏、重启、关闭");
             Grid.SetColumn(menuButton, 2); header.Children.Add(menuButton);
