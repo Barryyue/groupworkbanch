@@ -1,4 +1,8 @@
 name: Release installers
+env:
+  DOTNET_CLI_TELEMETRY_OPTOUT: 1
+  DOTNET_NOLOGO: 1
+  DOTNET_SKIP_FIRST_TIME_EXPERIENCE: 1
 on:
   push:
     tags: ['v[0-9]*']
@@ -45,15 +49,20 @@ jobs:
             choco install innosetup --yes --no-progress
             if ($LASTEXITCODE -ne 0) { throw 'Inno Setup installation failed.' }
           }
-      - name: Run data and session regression runners
+      - name: Warm up and build
         shell: pwsh
         run: |
-          dotnet run --project src/Workbench.Data/Verification/Workbench.Data.Verification.csproj -c Release
-          if ($LASTEXITCODE -ne 0) { throw 'Data verification failed.' }
+          dotnet --info
+          dotnet build TermFold.slnx -c Release
+      - name: Run data regression
+        shell: pwsh
+        run: dotnet run --project src/Workbench.Data/Verification/Workbench.Data.Verification.csproj -c Release
+      - name: Run session smoke tests
+        shell: pwsh
+        run: |
           $suffix = if ($IsWindows) { '.exe' } else { '' }
           $hostPath = Join-Path $PWD "src/Workbench.SessionHost/bin/Release/net10.0/Workbench.SessionHost$suffix"
           dotnet run --project tests/Workbench.Smoke/Workbench.Smoke.csproj -c Release -- $hostPath
-          if ($LASTEXITCODE -ne 0) { throw 'Session smoke tests failed.' }
       - name: Build installer and checksums
         shell: pwsh
         env:
