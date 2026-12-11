@@ -9,8 +9,9 @@
         <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="7" VerticalAlignment="Center">
           <TextBlock Name="ProjectTitle" Text="项目工作台" VerticalAlignment="Center" Classes="muted" FontSize="12.5"/>
           <TextBlock Text="/" Classes="muted" VerticalAlignment="Center" FontSize="12.5"/>
-          <Button Name="WorkspaceTitleButton" Classes="title-action" Content="工作区" Click="BeginWorkspaceTitleEditClick" ToolTip.Tip="重命名当前工作区 · Shift+F2"/>
-          <TextBox Name="WorkspaceTitleEdit" IsVisible="False" MinWidth="180" MaxWidth="320" KeyDown="WorkspaceTitleEditKeyDown" LostFocus="WorkspaceTitleEditLostFocus"/>
+          <TextBox Name="WorkspaceTitleEdit" Classes="workspace-title" MaxWidth="320" VerticalAlignment="Center"
+                   KeyDown="WorkspaceTitleEditKeyDown" LostFocus="WorkspaceTitleEditLostFocus"
+                   ToolTip.Tip="点击或按 Shift+F2 重命名工作区"/>
         </StackPanel>
         <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="2" VerticalAlignment="Center">
           <Button Classes="title-icon" Click="CommandClick" ToolTip.Tip="命令面板 · Ctrl+Shift+P" AutomationProperties.Name="命令面板"><Path Data="M6.5,1 A5.5,5.5 0 1 1 6.5,12 A5.5,5.5 0 1 1 6.5,1 M10.39,10.39 L15,15"/></Button>

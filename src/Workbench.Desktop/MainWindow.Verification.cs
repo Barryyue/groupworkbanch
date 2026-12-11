@@ -194,8 +194,8 @@ public sealed partial class MainWindow
                 throw new Exception($"Title action icons are not drawn 1:1 in the shared 16px box: {string.Join(", ", titleGlyphs.Select(glyph => $"{glyph.Width}x{glyph.Height}/{glyph.Stretch}"))}.");
             checks.Add("Command, theme, settings, search and add-folder icons share one 16px 1:1 icon box");
             if (this.FindControl<StackPanel>("SessionTabs") is not null) throw new Exception("The workspace tab strip is still present.");
-            var workspaceTitleButton = C<Avalonia.Controls.Button>("WorkspaceTitleButton");
-            if (workspaceTitleButton.Content?.ToString() != WorkspaceLayout.Current(_layout)?.Name)
+            var workspaceTitleEditor = C<TextBox>("WorkspaceTitleEdit");
+            if (workspaceTitleEditor.Text != WorkspaceLayout.Current(_layout)?.Name)
                 throw new Exception("The title bar does not show the active workspace name.");
             var expectedFolder = Path.GetFileName(project.Directory.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
             if (C<TextBlock>("ProjectTitle").Text != expectedFolder)
@@ -205,7 +205,7 @@ public sealed partial class MainWindow
                 || !ShortcutMatches("workspace.rename", Key.F2, KeyModifiers.Shift))
                 throw new Exception("F2 / Shift+F2 are not bound to terminal and workspace rename.");
             BeginWorkspaceTitleEdit();
-            if (!C<TextBox>("WorkspaceTitleEdit").IsVisible || C<Avalonia.Controls.Button>("WorkspaceTitleButton").IsVisible)
+            if (!C<TextBox>("WorkspaceTitleEdit").IsFocused)
                 throw new Exception("Workspace title editing did not open.");
             CancelWorkspaceTitleEdit();
             var defaultShortcuts = new Dictionary<string, string>(_settings.Shortcuts, StringComparer.Ordinal);
@@ -460,7 +460,7 @@ public sealed partial class MainWindow
             if (ChevronShown()) throw new Exception("Collapse chevrons remained after hiding terminal nodes.");
             checks.Add("Sidebar lists each workspace once, hides terminal nodes by default and shows them when enabled");
             await ApplyWorkspaceRenameAsync(firstWorkspace, "重命名的工作区");
-            if (C<Avalonia.Controls.Button>("WorkspaceTitleButton").Content?.ToString() != "重命名的工作区"
+            if (C<TextBox>("WorkspaceTitleEdit").Text != "重命名的工作区"
                 || !(Title ?? "").Contains("重命名的工作区", StringComparison.Ordinal)
                 || _store.LoadLayout().WorkspaceTabs.All(workspace => workspace.Name != "重命名的工作区"))
                 throw new Exception("Renaming a workspace did not update the title bar and persisted layout.");

@@ -415,12 +415,11 @@ public sealed partial class MainWindow : Window
         _noticeDismissal?.Cancel();
         C<Border>("NoticeBorder").IsVisible = false;
     }
-    private void BeginWorkspaceTitleEditClick(object? sender, RoutedEventArgs e) => BeginWorkspaceTitleEdit();
     private void BeginWorkspaceTitleEdit()
     {
         if (WorkspaceLayout.Current(_layout) is not { } workspace) return;
         var editor = C<TextBox>("WorkspaceTitleEdit");
-        editor.Text = workspace.Name; C<Button>("WorkspaceTitleButton").IsVisible = false; editor.IsVisible = true;
+        editor.Text = workspace.Name;
         editor.Focus(); editor.SelectAll();
     }
     private async void WorkspaceTitleEditKeyDown(object? sender, KeyEventArgs e)
@@ -431,29 +430,28 @@ public sealed partial class MainWindow : Window
     private async void WorkspaceTitleEditLostFocus(object? sender, RoutedEventArgs e) => await CommitWorkspaceTitleEditAsync();
     private void CancelWorkspaceTitleEdit()
     {
-        C<TextBox>("WorkspaceTitleEdit").IsVisible = false;
-        C<Button>("WorkspaceTitleButton").IsVisible = true;
-        UpdateTitleDisplay();
+        if (WorkspaceLayout.Current(_layout) is { } workspace) C<TextBox>("WorkspaceTitleEdit").Text = workspace.Name;
+        FocusActiveTerminal();
     }
     private async Task CommitWorkspaceTitleEditAsync()
     {
         var editor = C<TextBox>("WorkspaceTitleEdit");
-        if (!editor.IsVisible) return;
-        editor.IsVisible = false; C<Button>("WorkspaceTitleButton").IsVisible = true;
         var name = editor.Text?.Trim();
-        if (string.IsNullOrWhiteSpace(name) || WorkspaceLayout.Current(_layout) is not { } workspace || name == workspace.Name)
+        if (WorkspaceLayout.Current(_layout) is not { } workspace) return;
+        if (string.IsNullOrWhiteSpace(name) || name == workspace.Name)
         {
-            UpdateTitleDisplay(); return;
+            editor.Text = workspace.Name;
+            return;
         }
         await Guard(() => ApplyWorkspaceRenameAsync(workspace, name));
-    }
-    private void UpdateTitleDisplay()
+    }    private void UpdateTitleDisplay()
     {
         var workspaceName = WorkspaceLayout.Current(_layout)?.Name;
         // The title identifies the folder on disk, not the editable project profile name.
         var folderName = Project is { } project ? FolderName(project) : null;
         if (this.FindControl<TextBlock>("ProjectTitle") is { } projectTitle) projectTitle.Text = folderName ?? "项目工作台";
-        if (this.FindControl<Button>("WorkspaceTitleButton") is { } workspaceButton) workspaceButton.Content = workspaceName ?? "工作区";
+        if (this.FindControl<TextBox>("WorkspaceTitleEdit") is { } workspaceEditor && !workspaceEditor.IsFocused)
+            workspaceEditor.Text = workspaceName ?? "工作区";
         Title = folderName is not null && workspaceName is not null ? $"{folderName} / {workspaceName} — TermFold"
             : folderName is not null ? $"{folderName} — TermFold" : "TermFold";
     }
