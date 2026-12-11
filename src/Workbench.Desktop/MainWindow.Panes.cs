@@ -154,7 +154,7 @@ public sealed partial class MainWindow
             // A single always-present inline editor: clicking puts the caret in place, F2 selects all,
             // Enter commits, Escape restores. No control swap means no layout jump.
             var editor = new TextBox { Text = session.Name, Classes = { "pane-title" }, MaxWidth = 420,
-                VerticalAlignment = VerticalAlignment.Center };
+                HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Center };
             _paneTitles[id] = editor;
             ToolTip.SetTip(editor, "点击或按 F2 重命名此终端；Enter 保存，Esc 取消");
             editor.KeyDown += async (_, e) =>
