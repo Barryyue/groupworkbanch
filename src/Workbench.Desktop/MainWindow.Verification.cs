@@ -230,6 +230,11 @@ public sealed partial class MainWindow
                 || NeedsHostVersionNotice("0.1.0-preview.2", "0.1.0-preview.2", null)
                 || NeedsHostVersionNotice("0.1.0-preview.1", "0.1.0-preview.2", "0.1.0-preview.1"))
                 throw new Exception("Host version notices are not normalized or deduplicated correctly.");
+            if (UpdateService.Repository != "Barryyue/termfold"
+                || AppVersion.Compare("0.1.0-preview.2", "0.1.0-preview.1") <= 0
+                || AppVersion.Compare("0.1.0-preview.2", "0.1.0-preview.2") != 0)
+                throw new Exception("Update channel repository or version ordering is wrong.");
+            checks.Add("Updater targets the renamed repository and orders preview versions");
             checks.Add("Stale host version notices are normalized and shown only once per host version");
             checks.Add("F2 renames the terminal, Shift+F2 renames the workspace and shortcuts can be rebound");
             await UntilAsync(() => Task.FromResult(_terminals.ContainsKey(a.Id)));

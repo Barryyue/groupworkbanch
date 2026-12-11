@@ -2,7 +2,7 @@
 
 <img src="src/Workbench.Desktop/Assets/app.png" alt="TermFold folded terminal logo" width="96" height="96" />
 
-Cross-platform desktop CLI and AI terminal workspace built with .NET 10, Avalonia 12, official AtomUI NuGet packages, and a persistent isolated PTY host. Windows and Ubuntu 24.04 x64 self-contained builds pass real PTY lifecycle regression. Windows UI acceptance covers 45 scenarios, including failed-process output, host-restart workspace recovery, vector window controls, and workspace-scoped terminal creation. NativeAOT is an opt-in publish mode.
+Cross-platform desktop CLI and AI terminal workspace built with .NET 10, Avalonia 12, official AtomUI NuGet packages, and a persistent isolated PTY host. Windows and Ubuntu 24.04 x64 self-contained builds pass real PTY lifecycle regression. Windows UI acceptance covers 46 scenarios, including failed-process output, host-restart workspace recovery, vector window controls, and workspace-scoped terminal creation. NativeAOT is an opt-in publish mode.
 
 ## Run
 
