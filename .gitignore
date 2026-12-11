@@ -8,3 +8,8 @@ artifacts/
 *.user
 # Local reference checkouts; production uses NuGet packages.
 third_party/
+# Competitor research scratch: bare clones, scraped raw files and README dumps. The findings live in
+# docs/competitive-analysis.md and docs/competitive-deep-dive.md; the raw material stays local.
+.radar/
+.research-git/
+.research-readme/
