@@ -2,7 +2,11 @@ using System.Diagnostics;
 using System.Text.Json;
 using TermFold.Data;
 
-var root = Path.Combine(Path.GetTempPath(), "TermFold.Data.Verification", Guid.NewGuid().ToString("N"));
+// CI points this outside the checkout: the git-status checks assert "not a repository", so the
+// evidence must not live inside a working tree. The override only changes where evidence is written.
+var root = Environment.GetEnvironmentVariable("TERMFOLD_VERIFY_DIR") is { Length: > 0 } configuredEvidence
+    ? Path.Combine(Path.GetFullPath(configuredEvidence), Guid.NewGuid().ToString("N"))
+    : Path.Combine(Path.GetTempPath(), "TermFold.Data.Verification", Guid.NewGuid().ToString("N"));
 Directory.CreateDirectory(root);
 var checks = new List<string>();
 void Check(bool condition, string name)

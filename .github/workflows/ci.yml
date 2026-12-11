@@ -40,6 +40,11 @@ jobs:
       - run: dotnet build TermFold.slnx -c Release --no-restore
       - name: Run data and session regression runners
         shell: pwsh
+        env:
+          # Evidence lives outside the checkout: the git-status checks assert "not a repository".
+          # It is uploaded on failure so a red run can be diagnosed without asking for a log paste.
+          TERMFOLD_VERIFY_DIR: ${{ runner.temp }}/termfold-evidence/data-verification
+          TERMFOLD_SMOKE_DIR: ${{ runner.temp }}/termfold-evidence/smoke
         run: |
           dotnet run --project src/TermFold.Data/Verification/TermFold.Data.Verification.csproj -c Release
           if ($LASTEXITCODE -ne 0) { throw 'Data verification failed.' }
@@ -54,6 +59,16 @@ jobs:
             Write-Host "Smoke attempt $attempt failed; retrying once."
             Start-Sleep -Seconds 5
           }
+      - name: Upload regression evidence
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: regression-evidence-${{ matrix.runtime }}
+          path: |
+            ${{ runner.temp }}/termfold-evidence/smoke
+            ${{ runner.temp }}/termfold-evidence/data-verification
+          if-no-files-found: ignore
+          retention-days: 7
       - name: Run Windows desktop acceptance
         if: runner.os == 'Windows'
         shell: pwsh
@@ -126,9 +141,13 @@ jobs:
       - run: dotnet restore TermFold.slnx
       - run: dotnet build TermFold.slnx -c Release --no-restore
       - name: Run data verification
+        env:
+          TERMFOLD_VERIFY_DIR: ${{ runner.temp }}/termfold-evidence/data-verification
         run: dotnet run --project src/TermFold.Data/Verification/TermFold.Data.Verification.csproj -c Release
       - name: Run session smoke tests
         shell: bash
+        env:
+          TERMFOLD_SMOKE_DIR: ${{ runner.temp }}/termfold-evidence/smoke
         run: |
           set -euo pipefail
           hostPath="$PWD/src/TermFold.SessionHost/bin/Release/net10.0/TermFold.SessionHost"
@@ -145,3 +164,13 @@ jobs:
             echo "Smoke attempt $attempt failed; retrying once."
             sleep 5
           done
+      - name: Upload regression evidence
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: regression-evidence-${{ matrix.distro }}
+          path: |
+            ${{ runner.temp }}/termfold-evidence/smoke
+            ${{ runner.temp }}/termfold-evidence/data-verification
+          if-no-files-found: ignore
+          retention-days: 7

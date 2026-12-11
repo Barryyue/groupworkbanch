@@ -137,7 +137,12 @@ static async Task<int> SmokeAsync(string[] args)
 {
     var root = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "../../../../../"));
     var host = args.FirstOrDefault() ?? Path.Combine(root, "src/TermFold.SessionHost/bin/" + (AppContext.BaseDirectory.Contains("Release") ? "Release" : "Debug") + "/net10.0/TermFold.SessionHost" + (OperatingSystem.IsWindows() ? ".exe" : ""));
-    var temp = Path.Combine(Path.GetTempPath(), "workbench-smoke-" + Guid.NewGuid().ToString("N"));
+    // CI points this outside the checkout so a failure uploads its host log as an artifact. Pipe
+    // names still live in the system temp directory, so the unix socket path limit is unaffected.
+    var evidenceRoot = Environment.GetEnvironmentVariable("TERMFOLD_SMOKE_DIR") is { Length: > 0 } configured
+        ? Path.GetFullPath(configured)
+        : Path.GetTempPath();
+    var temp = Path.Combine(evidenceRoot, "workbench-smoke-" + Guid.NewGuid().ToString("N"));
     Directory.CreateDirectory(temp);
     var cwd = Path.Combine(temp, "cwd with spaces"); Directory.CreateDirectory(cwd);
     var options = new SessionClientOptions { HostExecutablePath = host, PipeName = SmokePipes.New("smoke"), LogPath = Path.Combine(temp, "host.log"), StatePath = Path.Combine(temp, "state.json") };
