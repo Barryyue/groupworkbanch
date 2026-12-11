@@ -51,6 +51,16 @@ static int Child(string[] arguments)
 }
 static string B64(string text) => Convert.ToBase64String(Encoding.UTF8.GetBytes(text));
 static void Check(bool condition, string message) { if (!condition) throw new Exception("FAIL: " + message); Console.WriteLine("PASS: " + message); }
+static void DumpHostLog(string temp)
+{
+    // The host log records why a management connection died; without it a CI failure only shows the
+    // client-side reset and cannot be diagnosed after the fact.
+    var log = Path.Combine(temp, "host.log");
+    if (!File.Exists(log)) return;
+    Console.Error.WriteLine("Host log tail:");
+    foreach (var line in File.ReadAllLines(log).TakeLast(40)) Console.Error.WriteLine("  " + line);
+}
+
 static void CheckDataSmoke(string directory)
 {
     Directory.CreateDirectory(directory);
@@ -296,7 +306,13 @@ static async Task<int> SmokeAsync(string[] args)
         Console.WriteLine("Smoke artifacts: " + temp);
         return 0;
     }
-    catch (Exception ex) { Console.Error.WriteLine(ex); Console.Error.WriteLine("Smoke artifacts: " + temp); return 1; }
+    catch (Exception ex)
+    {
+        Console.Error.WriteLine(ex);
+        DumpHostLog(temp);
+        Console.Error.WriteLine("Smoke artifacts: " + temp);
+        return 1;
+    }
     finally
     {
         if (recording is not null) await recording.StopAsync();

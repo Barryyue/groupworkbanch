@@ -99,7 +99,22 @@ public sealed class SessionClient : IDisposable
 
     public async Task<IReadOnlyList<SessionInfo>> ListAsync(CancellationToken cancellationToken = default) =>
         await RequestAsync<SessionInfo[]>("list", null, cancellationToken).ConfigureAwait(false);
-    public Task<SessionInfo> CreateAsync(LaunchSpec spec, CancellationToken cancellationToken = default) => RequestAsync<SessionInfo>("create", spec, cancellationToken);
+    /// <summary>
+    /// Creates a session. A reset connection is recovered by looking the id up first: the request may have
+    /// been applied even when the reply was lost, and resending blindly would report "already exists".
+    /// </summary>
+    public async Task<SessionInfo> CreateAsync(LaunchSpec spec, CancellationToken cancellationToken = default)
+    {
+        try { return await RequestAsync<SessionInfo>("create", spec, cancellationToken).ConfigureAwait(false); }
+        catch (IOException ex) when (ex is not SessionException && !cancellationToken.IsCancellationRequested)
+        {
+            await Task.Delay(50, cancellationToken).ConfigureAwait(false);
+            var existing = (await RequestAsync<SessionInfo[]>("list", null, cancellationToken).ConfigureAwait(false))
+                .FirstOrDefault(session => session.Id == spec.Id);
+            if (existing is not null) return existing;
+            return await RequestAsync<SessionInfo>("create", spec, cancellationToken).ConfigureAwait(false);
+        }
+    }
     public Task<SessionInfo> StopAsync(string id, CancellationToken cancellationToken = default) => RequestAsync<SessionInfo>("stop", new SessionId(id), cancellationToken);
     public Task<SessionInfo> RestartAsync(string id, CancellationToken cancellationToken = default) => RequestAsync<SessionInfo>("restart", new SessionId(id), cancellationToken);
     public Task<SessionInfo> RenameAsync(string id, string name, CancellationToken cancellationToken = default) => RequestAsync<SessionInfo>("rename", new RenameRequest(id, name), cancellationToken);
@@ -143,7 +158,22 @@ public sealed class SessionClient : IDisposable
     }
 
     private NamedPipeClientStream NewPipe() => new(".", _options.PipeName, PipeDirection.InOut, PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
+    /// <summary>
+    /// Read-only calls retry once on a reset connection: the host replaces its listener for every accepted
+    /// connection, and on Unix a connect can land in the short window where the previous socket is being
+    /// replaced (ECONNRESET). Repeating a read is always safe.
+    /// </summary>
     private async Task<T> RequestAsync<T>(string action, object? payload, CancellationToken cancellationToken)
+    {
+        try { return await RequestOnceAsync<T>(action, payload, cancellationToken).ConfigureAwait(false); }
+        catch (IOException ex) when (action is "ping" or "list" && ex is not SessionException && !cancellationToken.IsCancellationRequested)
+        {
+            await Task.Delay(50, cancellationToken).ConfigureAwait(false);
+            return await RequestOnceAsync<T>(action, payload, cancellationToken).ConfigureAwait(false);
+        }
+    }
+
+    private async Task<T> RequestOnceAsync<T>(string action, object? payload, CancellationToken cancellationToken)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
