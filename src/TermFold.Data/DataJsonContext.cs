@@ -1,0 +1,26 @@
+using System.Text.Json;
+using System.Text.Json.Serialization;
+
+namespace TermFold.Data;
+
+[JsonSourceGenerationOptions(GenerationMode = JsonSourceGenerationMode.Metadata, PropertyNameCaseInsensitive = true, UnmappedMemberHandling = JsonUnmappedMemberHandling.Skip)]
+[JsonSerializable(typeof(ProjectProfile))]
+[JsonSerializable(typeof(ToolProfile))]
+[JsonSerializable(typeof(AppSettings))]
+[JsonSerializable(typeof(PaneNode))]
+[JsonSerializable(typeof(SavedLayout))]
+[JsonSerializable(typeof(WorkspacePaneState))]
+[JsonSerializable(typeof(List<WorkspacePaneState>))]
+[JsonSerializable(typeof(Dictionary<string, WorkspacePaneState>))]
+[JsonSerializable(typeof(ProjectLaunchPlan))]
+[JsonSerializable(typeof(SessionMetadata))]
+[JsonSerializable(typeof(TermFoldSnapshot))]
+internal partial class DataJsonContext : JsonSerializerContext
+{
+    public static DataJsonContext Instance { get; } = new(new JsonSerializerOptions
+    {
+        WriteIndented = true,
+        PropertyNameCaseInsensitive = true,
+        UnmappedMemberHandling = JsonUnmappedMemberHandling.Skip
+    });
+}

@@ -1,9 +1,9 @@
 <Solution>
   <Folder Name="/src/">
-    <Project Path="src/Workbench.Data/Workbench.Data.csproj" />
-    <Project Path="src/Workbench.Desktop/Workbench.Desktop.csproj" />
-    <Project Path="src/Workbench.Protocol/Workbench.Protocol.csproj" />
-    <Project Path="src/Workbench.SessionHost/Workbench.SessionHost.csproj" />
-    <Project Path="src/Workbench.Sessions/Workbench.Sessions.csproj" />
+    <Project Path="src/TermFold.Data/TermFold.Data.csproj" />
+    <Project Path="src/TermFold.Desktop/TermFold.Desktop.csproj" />
+    <Project Path="src/TermFold.Protocol/TermFold.Protocol.csproj" />
+    <Project Path="src/TermFold.SessionHost/TermFold.SessionHost.csproj" />
+    <Project Path="src/TermFold.Sessions/TermFold.Sessions.csproj" />
   </Folder>
 </Solution>

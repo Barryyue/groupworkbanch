@@ -67,8 +67,8 @@
 ### 1.1 后台重启后会话与工作区全部丢失（P0）
 
 **现象**
-- `SessionHost` 启动时把上次的会话全部标记为 `exited` 放入 `_history`（`src/Workbench.SessionHost/Program.cs` `LoadState`）。
-- UI 的 `RefreshAsync` 对**所有** `State == "exited"` 的会话调用 `CloseExitedPane` + `DeleteAsync`（`src/Workbench.Desktop/MainWindow.axaml.cs:110-121`），历史在首次刷新时就被删掉。
+- `SessionHost` 启动时把上次的会话全部标记为 `exited` 放入 `_history`（`src/TermFold.SessionHost/Program.cs` `LoadState`）。
+- UI 的 `RefreshAsync` 对**所有** `State == "exited"` 的会话调用 `CloseExitedPane` + `DeleteAsync`（`src/TermFold.Desktop/MainWindow.axaml.cs:110-121`），历史在首次刷新时就被删掉。
 - `RestoreRunningWorkspaces` 只保留 `running` 会话（`MainWindow.Workspaces.cs`），工作区随之被清空。
 - `MainWindow.Panes.cs:127` 提示"点击上方「重启」"，但全项目没有任何地方调用 `SessionClient.RestartAsync`。
 - README 写的是 "Host restart preserves historical session metadata"。**文档、文案与实现三者不一致。**
@@ -111,15 +111,15 @@
 | 数据 | 实际位置 | 是否随 `TERMFOLD_DATA` |
 |---|---|:---:|
 | 配置 DB、桌面日志 | `%LOCALAPPDATA%\TermFold` | ✅ |
-| Host 会话状态 | `%LOCALAPPDATA%\Workbench\sessions-*.json`（`SessionHost/Program.cs:26`） | ❌ |
-| Host 日志 | `%LOCALAPPDATA%\Workbench\logs`（`Protocol/Messages.cs:96`） | ❌ |
+| Host 会话状态 | `%LOCALAPPDATA%\TermFold\sessions-*.json`（`SessionHost/Program.cs:26`） | ❌ |
+| Host 日志 | `%LOCALAPPDATA%\TermFold\logs`（`Protocol/Messages.cs:96`） | ❌ |
 
 **影响**：品牌迁移后仍在写旧目录；`TERMFOLD_DATA` 做不到完全隔离（多实例测试、便携版场景下两套 UI 会共享一份 Host 状态）。
 **整改**：正常模式下 UI 也显式传入 `--state` / `--log`，路径取 `Program.DataDirectory/host/`；`Wire.DefaultLogPath` 改为 TermFold 目录；迁移逻辑一并搬运旧的 `sessions-*.json`。
 
 ### 1.6 安装器不处理运行中的 SessionHost（P0，发布阻塞）
 
-**现象**：`scripts/installer.iss` 只有 `CloseApplications=yes`。`Workbench.SessionHost.exe` 被设计为 UI 退出后**继续运行**，会锁住 `{app}\host\*`。
+**现象**：`scripts/installer.iss` 只有 `CloseApplications=yes`。`TermFold.SessionHost.exe` 被设计为 UI 退出后**继续运行**，会锁住 `{app}\host\*`。
 - 升级：文件替换失败，或 Restart Manager 直接杀掉 Host，导致**所有用户会话被无提示结束**。
 - 卸载：Host 进程残留，目录删不干净。
 - 升级后：新 UI 可能连上旧 Host（`ProtocolVersion` 都是 1），行为不可预期。
@@ -163,11 +163,11 @@ Ctrl+Shift+W（`MainWindow.axaml.cs:513`）和工作区标签上的 × 会直接
 ### 3.1 死代码与未接线的能力
 | 项 | 位置 | 处理 |
 |---|---|---|
-| `ProjectLaunchPlan`、`SessionMetadata` 的增删查 | `WorkbenchStore` | 只有验证程序在用。为它接上"工作区模板 / 启动计划"（roadmap 0.2.0），否则删除 |
+| `ProjectLaunchPlan`、`SessionMetadata` 的增删查 | `TermFoldStore` | 只有验证程序在用。为它接上"工作区模板 / 启动计划"（roadmap 0.2.0），否则删除 |
 | `ToolProfile.Color` | `Models.cs` | 用于窗格标题色点（竞品文档 §6 #2） |
 | `AppSettings.ReplayEnabled/LogEnabled` | `Models.cs` | 仅被透传，Host 中没有生效。接线或删除 |
 | `GitService.GetDiffAsync` | `GitService.cs` | 未使用，可留给 Diff 预览 |
-| `CommunityToolkit.Mvvm` 包 | `Workbench.Desktop.csproj` | 没有任何引用。随 §3.2 启用，否则移除 |
+| `CommunityToolkit.Mvvm` 包 | `TermFold.Desktop.csproj` | 没有任何引用。随 §3.2 启用，否则移除 |
 | `NewToolSessionAsync` 中的 `first` 变量 | `MainWindow.axaml.cs:374-376` | 无意义的分支，删除 |
 | `UpdateService.Repository = "Barryyue/termfold"` | `UpdateService.cs:57` | 拼写疑似 `groupworkbench`，并且是旧品牌名。确认实际仓库名后改为常量配置，避免更新通道 404 后被静默吞掉 |
 
@@ -179,7 +179,7 @@ Ctrl+Shift+W（`MainWindow.axaml.cs:513`）和工作区标签上的 × 会直接
 3. 统一错误呈现：`Guard` 目前只显示 `ex.Message`，改为"可读消息 + 查看日志"链接。
 
 ### 3.3 测试体系
-- 目前没有 xUnit/NUnit，`Workbench.Data.Verification` 与 `Workbench.Smoke` 都是自写的 runner，失败时定位困难，也无法单独运行某一项。→ 引入 xUnit，现有 runner 的断言可以逐条迁移。
+- 目前没有 xUnit/NUnit，`TermFold.Data.Verification` 与 `TermFold.Smoke` 都是自写的 runner，失败时定位困难，也无法单独运行某一项。→ 引入 xUnit，现有 runner 的断言可以逐条迁移。
 - 24 项 UI 验收依赖真实桌面，**没有进入 CI**。→ 用 `Avalonia.Headless.XUnit` 迁移不依赖 PTY 渲染的场景（布局、标签、筛选、主题），在 CI 两个平台上运行；真机脚本保留给发布前验收。
 - `release.yml` 在打包前没有跑 UI 验收，可以加 `windows-latest` 的真机 job（runner 有桌面会话）。
 

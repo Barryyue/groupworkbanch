@@ -1,4 +1,4 @@
-﻿# UI 走查记录与优化清单
+# UI 走查记录与优化清单
 
 日期：2026-12-10。基线为当前工作区（源码 `0.1.0-preview.2`）。先修问题，再按优先级列出剩余项。本轮完成后：构建 0 警告 0 错误，数据回归 76 项通过，真实桌面验收 36 项通过，PTY 冒烟全部通过。
 
@@ -202,6 +202,18 @@
 稳定态实测（可见窗口、光标闪烁开）：空闲 CPU **0.8–1.8% 单核**（关掉光标闪烁 0.62%），工作集 **259 MB**、私有 178 MB、56 线程、870 句柄。
 
 剩余可做（未实施）：平台/Skia 初始化 458 ms 与窗口构造 350 ms 是剩余最大两块，前者受渲染后端约束（WinUIComposition 需要 AngleEgl），后者是 XAML/模板首次 JIT，需要 R2R/AOT 或延迟加载侧栏；工作集可把 `MaxScrollback` 收敛为设置项。
+## 命名统一为 TermFold（0.1.0-preview.5）
+
+| 项 | 变化 |
+|---|---|
+| 项目/程序集/命名空间 | `Workbench.Data`、`Workbench.Desktop`、`Workbench.Protocol`、`Workbench.SessionHost`、`Workbench.Sessions`、`Workbench.Smoke` 全部改为 `TermFold.*`；目录、csproj、`WorkbenchStore` 类同步改名，解决方案仍是 `TermFold.slnx` |
+| 进程名 | 桌面程序 `TermFold.exe`（原本已是），会话宿主由 `Workbench.SessionHost.exe` 改为 **`TermFold.SessionHost.exe`**，`host/` 目录、publish/package 脚本、CI、安装器的路径与进程检测一并更新 |
+| IPC 管道 | `workbench-v1-*` → `termfold-v1-*`；宿主与客户端共用同一常量，升级后旧宿主由安装器结束 |
+| 升级路径 | 安装器新增 `[InstallDelete]` 清理 `host\Workbench.SessionHost.exe` 及 `.deps.json`/`.runtimeconfig.json`/`.pdb`；`PrepareToInstall`/`InitializeUninstall` 会先杀掉旧名字的宿主（它用旧管道，`--shutdown-host` 到不了，只能直接结束） |
+| 有意保留的旧名字 | 数据库文件 `workbench.db`、环境变量 `GROUPWORKBENCH_DATA`、旧数据目录 `%LOCALAPPDATA%\GroupWorkbench` 与 `%LOCALAPPDATA%\Workbench`、`sessions-<hash>.json` 旧宿主元数据——这些是升级兼容与迁移入口，改名会让老安装丢数据 |
+| 配色预设 id | 首个预设 id 由 `workbench` 改为 `termfold`；旧值不在预设表时回落到同一套颜色，用户无感 |
+
+验证：`dotnet build TermFold.slnx`（Debug/Release）0 警告 0 错误；数据回归 81 项；UI 回归 52 项；PTY 冒烟全部通过；实机启动确认 `TermFold.exe` 拉起的宿主是 `host\TermFold.SessionHost.exe`。
 ## 设置页保存方式评估
 
 - **立即生效**：优点是无需记得保存；缺点是本页有字号、不透明度、环境变量等需要整体校验的输入，逐控件即时写盘会产生大量中间状态，也失去“取消”的语义，主题/快捷键还会被局部改动反复应用。

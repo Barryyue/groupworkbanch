@@ -13,7 +13,7 @@ $root = Split-Path $PSScriptRoot -Parent
 $mode = if ($Aot) { 'aot' } elseif ($SelfContained) { 'self-contained' } else { 'framework-dependent' }
 $output = Join-Path $root "artifacts/TermFold-$Runtime-$mode"
 $selfContainedValue = $SelfContained.IsPresent -or $Aot.IsPresent
-$publishArgs = @('publish', (Join-Path $root 'src/Workbench.Desktop/Workbench.Desktop.csproj'), '-c', 'Release', '-r', $Runtime, '--self-contained', $selfContainedValue.ToString().ToLowerInvariant(), '-o', $output, '-v', 'minimal')
+$publishArgs = @('publish', (Join-Path $root 'src/TermFold.Desktop/TermFold.Desktop.csproj'), '-c', 'Release', '-r', $Runtime, '--self-contained', $selfContainedValue.ToString().ToLowerInvariant(), '-o', $output, '-v', 'minimal')
 if ($Version) { $publishArgs += "-p:Version=$Version" }
 if ($Aot) { $publishArgs += '-p:PublishAot=true' }
 else {

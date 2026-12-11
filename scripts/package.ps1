@@ -13,7 +13,7 @@ if (-not $SkipPublish) { & "$PSScriptRoot/publish.ps1" -Runtime $Runtime -SelfCo
 $mode = if ($Aot) { 'aot' } else { 'self-contained' }
 $publish = Join-Path $root "artifacts/TermFold-$Runtime-$mode"
 $exe = if ($Runtime.StartsWith('win-')) { 'TermFold.exe' } else { 'TermFold' }
-$hostExe = if ($Runtime.StartsWith('win-')) { 'Workbench.SessionHost.exe' } else { 'Workbench.SessionHost' }
+$hostExe = if ($Runtime.StartsWith('win-')) { 'TermFold.SessionHost.exe' } else { 'TermFold.SessionHost' }
 foreach ($required in @($exe, "host/$hostExe", 'THIRD-PARTY-NOTICES.md', 'licenses/AtomUI-LICENSE.txt')) {
   if (-not (Test-Path (Join-Path $publish $required))) { throw "Missing publish artifact: $required" }
 }
@@ -59,7 +59,7 @@ StartupWMClass=TermFold
 #!/bin/sh
 exec /opt/termfold/TermFold "$@"
 '@ | Set-Content "$stage/usr/bin/termfold" -Encoding utf8NoBOM
-  $icon = Join-Path $root 'src/Workbench.Desktop/Assets/app.png'
+  $icon = Join-Path $root 'src/TermFold.Desktop/Assets/app.png'
   if (Test-Path $icon) { Copy-Item $icon "$stage/usr/share/icons/hicolor/1024x1024/apps/termfold.png" }
   $directories = @($stage) + @(Get-ChildItem $stage -Directory -Recurse | ForEach-Object FullName)
   $files = @(Get-ChildItem $stage -File -Recurse | ForEach-Object FullName)
@@ -69,7 +69,7 @@ exec /opt/termfold/TermFold "$@"
   if ($LASTEXITCODE -ne 0) { throw 'File chmod failed.' }
   & chmod 755 "$app/TermFold" "$stage/usr/bin/termfold"
   if ($LASTEXITCODE -ne 0) { throw 'chmod failed.' }
-  if (Test-Path "$app/host/Workbench.SessionHost") { & chmod 755 "$app/host/Workbench.SessionHost"; if ($LASTEXITCODE -ne 0) { throw 'Host chmod failed.' } }
+  if (Test-Path "$app/host/TermFold.SessionHost") { & chmod 755 "$app/host/TermFold.SessionHost"; if ($LASTEXITCODE -ne 0) { throw 'Host chmod failed.' } }
   & dpkg-deb --root-owner-group --build $stage "$dist/TermFold-$Version-$Runtime.deb"
   if ($LASTEXITCODE -ne 0) { throw 'dpkg-deb failed.' }
   & tar -czf "$dist/TermFold-$Version-$Runtime.tar.gz" -C $app .

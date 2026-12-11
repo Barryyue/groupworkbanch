@@ -331,8 +331,8 @@ irm https://raw.githubusercontent.com/codejunction/shelldeck/main/install.ps1 | 
 | # | 功能 | 来源 | 实现思路 | 成本 |
 |---|---|---|---|---|
 | 1 | **OSC 自动标题** | Zellij / Terry / Cleat | ⚠️ 成本修正：实测 `Iciclecreek.Avalonia.Terminal 4.2.1` 的 **`TerminalControl` 没有 `TitleChanged` 事件**（只有 `TerminalView` 有）。必须照 `OscDirectoryTracker` 的写法在 **Host 侧**解析 `OSC 0/2`，顺带把 `OSC 133/633` 命令边界一起做（→ 状态点）。成本 ~30 行 → **1.5–2 天**。详见深度版 §7.1 P0-2 | **~30 行** |
-| 2 | **标题状态色点** | Conductor | `ToolProfile.Color` 字段已存在但未使用（[Models.cs:19](../src/Workbench.Data/Models.cs#L19)），给每个窗格标题加 4px 色点 | ~10 行 |
-| 3 | ~~补 `Alt+Shift+方向键` 调整窗格大小~~ | Windows Terminal | ✅ **已实现**（`OnKeyDown` → `AdjustActiveSplit`，[MainWindow.axaml.cs:519](../src/Workbench.Desktop/MainWindow.axaml.cs#L519)），本条作废 | — |
+| 2 | **标题状态色点** | Conductor | `ToolProfile.Color` 字段已存在但未使用（[Models.cs:19](../src/TermFold.Data/Models.cs#L19)），给每个窗格标题加 4px 色点 | ~10 行 |
+| 3 | ~~补 `Alt+Shift+方向键` 调整窗格大小~~ | Windows Terminal | ✅ **已实现**（`OnKeyDown` → `AdjustActiveSplit`，[MainWindow.axaml.cs:519](../src/TermFold.Desktop/MainWindow.axaml.cs#L519)），本条作废 | — |
 | 4 | **标签恢复（重开最近关闭）** | Terry | 在 `SessionHost` 里保留最近 N 个已退出会话的 `LaunchSpec`，`Ctrl+Shift+T` 长按/`Ctrl+Shift+Z` 恢复 | ~40 行 |
 
 ### 🥈 第二优先（中价值 / 中成本）
@@ -424,7 +424,7 @@ worktree 隔离、diff review、内置编辑器、SSH、手机访问 —— **�
 
 ```
 TermFold (UI)          264.4 MB WS   188 MB Private   60 线程   846 句柄
-└─ Workbench.SessionHost  41.4 MB WS    14 MB Private   16 线程   325 句柄
+└─ TermFold.SessionHost  41.4 MB WS    14 MB Private   16 线程   325 句柄
    └─ pwsh               86.7 MB WS  29.5 MB Private
    └─ conhost × 2        19.6 MB WS
 ```
@@ -503,7 +503,7 @@ $app.Refresh()
 $c1 = $app.TotalProcessorTime; Start-Sleep -Seconds 6; $app.Refresh()
 "UI  CPU: $([math]::Round((($app.TotalProcessorTime-$c1).TotalMilliseconds/6000)*100/[Environment]::ProcessorCount,2))%"
 Stop-Process -Id $app.Id -Force
-Get-Process Workbench.SessionHost -EA SilentlyContinue | Stop-Process -Force
+Get-Process TermFold.SessionHost -EA SilentlyContinue | Stop-Process -Force
 ```
 
 ### 9.7 待补测（需要安装竞品）

@@ -1,13 +1,13 @@
-# Workbench.Data：持久化、配置和诊断 API
+# TermFold.Data：持久化、配置和诊断 API
 
-类库目标为 .NET 10，命名空间 `Workbench.Data`，引用 `Microsoft.Data.Sqlite 10.0.0`。首次还原时该包的默认原生 SQLite 依赖触发 NU1903，因此项目显式引用兼容的 `SQLitePCLRaw.bundle_e_sqlite3 2.1.14`，保留 NuGet 审计和 warnings-as-errors。
+类库目标为 .NET 10，命名空间 `TermFold.Data`，引用 `Microsoft.Data.Sqlite 10.0.0`。首次还原时该包的默认原生 SQLite 依赖触发 NU1903，因此项目显式引用兼容的 `SQLitePCLRaw.bundle_e_sqlite3 2.1.14`，保留 NuGet 审计和 warnings-as-errors。
 
 ## 数据位置与数据库行为
 
 ```csharp
-var store = new WorkbenchStore();
-// Windows 默认：%LOCALAPPDATA%\Workbench\workbench.db
-var isolated = new WorkbenchStore(@"D:\WorkbenchData");
+var store = new TermFoldStore();
+// Windows 默认：%LOCALAPPDATA%\TermFold\workbench.db
+var isolated = new TermFoldStore(@"D:\TermFoldData");
 Console.WriteLine(isolated.DatabasePath);
 ```
 
@@ -23,7 +23,7 @@ Console.WriteLine(isolated.DatabasePath);
 
 `ToolProfile.ResumeArguments` 默认为空列表，使用与 `Arguments` 相同的参数校验，支持持久化和导出导入。它目前只作为恢复模板保存；普通启动与重启使用原始 Arguments，不隐式添加 AI resume 参数。历史 exited 会话 ID 及布局叶节点保留，终端输出只在 Host 内存中回放，不在数据库保存。
 
-桌面层通过 `Program.CreateSessionClientOptions()` 将数据目录、ReplayEnabled、LogEnabled 传给 Host；设置在启动新 Host 时生效。默认目录保留旧 pipe 并迁移旧 Host 元数据，自定义目录使用目录哈希隔离 pipe。原先 `new WorkbenchStore()` 的类库默认目录与桌面传入目录是不同接口，桌面当前默认路径见 README。
+桌面层通过 `Program.CreateSessionClientOptions()` 将数据目录、ReplayEnabled、LogEnabled 传给 Host；设置在启动新 Host 时生效。默认目录保留旧 pipe 并迁移旧 Host 元数据，自定义目录使用目录哈希隔离 pipe。原先 `new TermFoldStore()` 的类库默认目录与桌面传入目录是不同接口，桌面当前默认路径见 README。
 
 ## 模型
 
@@ -37,11 +37,11 @@ Console.WriteLine(isolated.DatabasePath);
 | `SavedLayout` | nullable `SelectedProjectId`, `SelectedSessionId`, `SecondarySessionId`；`SplitOrientation="vertical"`（vertical/horizontal） |
 | `ProjectLaunchPlan` | `Id`, `ProjectId`, `Name="Default"`, `ToolId="powershell"`, nullable `WorkingDirectory`, nullable `Arguments`, `Environment` |
 | `SessionMetadata` | `Id`, `ProjectId`, `ToolId`, nullable `LaunchPlanId`, `Title`, `WorkingDirectory`, `CreatedAt`, `LastUsedAt`（UTC now）, nullable `ExitCode`, `IsPinned=false` |
-| `WorkbenchSnapshot` | `SchemaVersion=1`, `Projects`, `Tools`, `Settings`, `Layout`, `LaunchPlans`, `Sessions` |
+| `TermFoldSnapshot` | `SchemaVersion=1`, `Projects`, `Tools`, `Settings`, `Layout`, `LaunchPlans`, `Sessions` |
 
 保存校验：必需的 ID/名称非空，项目 Directory 非空；Theme、SplitOrientation 与字号有效；环境名不能含 `=`/NUL、值非 null 且无 NUL。Tool.Executable 允许空值以保存 Custom 编辑草稿。保存不会执行工具或要求路径已存在，路径检查使用诊断 API。
 
-## WorkbenchStore API
+## TermFoldStore API
 
 ```csharp
 IReadOnlyList<ProjectProfile> LoadProjects(); // 收藏优先，再按名称排序
@@ -60,7 +60,7 @@ void DeleteLaunchPlan(string id);
 IReadOnlyList<SessionMetadata> LoadSessions(string? projectId = null, int limit = 100);
 void SaveSession(SessionMetadata session);
 void DeleteSession(string id);
-WorkbenchSnapshot LoadSnapshot();
+TermFoldSnapshot LoadSnapshot();
 Task ExportAsync(string path, CancellationToken cancellationToken = default);
 Task<ImportResult> ImportAsync(string path, bool replace = false,
     CancellationToken cancellationToken = default);
@@ -145,8 +145,8 @@ Status 使用 porcelain v1 -z，结构化返回 Branch/IsDetached/Entries（Inde
 ## 构建与可复现验证
 
 ```powershell
-dotnet build src/Workbench.Data/Workbench.Data.csproj -c Release --nologo
-dotnet run --project src/Workbench.Data/Verification/Workbench.Data.Verification.csproj --nologo
+dotnet build src/TermFold.Data/TermFold.Data.csproj -c Release --nologo
+dotnet run --project src/TermFold.Data/Verification/TermFold.Data.Verification.csproj --nologo
 ```
 
 Verification 是无额外测试框架依赖的可执行 smoke：在自身输出目录 artifacts 下创建隔离数据库、JSON 和临时 Git 仓库；不创建 commit/push。通过逐条断言验证模型持久化、全量 JSON 往返、无效导入原子性、schema 检查、环境每层覆盖及代理优先级、Windows PATH/PATHEXT 与 cmd/bat、诊断原始输出不外泄、超时/取消、真实 Git status/branch/diff 与特殊字符字面路径。验证结束输出结果目录，目录内 results.json 记录通过项目及真实 dotnet 版本。测试要求 dotnet/git 可用；Windows 上超时 fixture 还要求 pwsh。

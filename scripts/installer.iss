@@ -23,11 +23,11 @@ OutputBaseFilename=TermFold-{#AppVersion}-{#Runtime}-setup
 Compression=lzma2
 SolidCompression=yes
 WizardStyle=modern
-SetupIconFile=..\src\Workbench.Desktop\Assets\app.ico
+SetupIconFile=..\src\TermFold.Desktop\Assets\app.ico
 UninstallDisplayName=TermFold
 UninstallDisplayIcon={app}\TermFold.exe
 CloseApplications=yes
-CloseApplicationsFilter=TermFold.exe,Workbench.SessionHost.exe,OpenConsole.exe
+CloseApplicationsFilter=TermFold.exe,TermFold.SessionHost.exe,Workbench.SessionHost.exe,OpenConsole.exe
 #if Runtime == "win-arm64"
 ArchitecturesAllowed=arm64
 ArchitecturesInstallIn64BitMode=arm64
@@ -37,6 +37,12 @@ ArchitecturesInstallIn64BitMode=x64compatible
 #endif
 [Files]
 Source: "{#PublishDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+[InstallDelete]
+; 0.1.0-preview.4 and older shipped the host under the Workbench name.
+Type: files; Name: "{app}\host\Workbench.SessionHost.exe"
+Type: files; Name: "{app}\host\Workbench.SessionHost.deps.json"
+Type: files; Name: "{app}\host\Workbench.SessionHost.runtimeconfig.json"
+Type: files; Name: "{app}\host\Workbench.SessionHost.pdb"
 [Icons]
 Name: "{group}\TermFold"; Filename: "{app}\TermFold.exe"; IconFilename: "{app}\TermFold.exe"
 Name: "{autodesktop}\TermFold"; Filename: "{app}\TermFold.exe"; IconFilename: "{app}\TermFold.exe"; Tasks: desktopicon
@@ -53,7 +59,7 @@ var
   HostPath, AppPath: String;
 begin
   Result := True;
-  HostPath := ExpandConstant('{app}\host\Workbench.SessionHost.exe');
+  HostPath := ExpandConstant('{app}\host\TermFold.SessionHost.exe');
   AppPath := ExpandConstant('{app}\TermFold.exe');
   try
     Wmi := GetActiveOleObject('winmgmts:');
@@ -61,7 +67,7 @@ begin
     Wmi := CreateOleObject('WbemScripting.SWbemLocator');
     Wmi := Wmi.ConnectServer('', 'root\CIMV2');
   end;
-  Processes := Wmi.ExecQuery('SELECT ProcessId, ExecutablePath FROM Win32_Process WHERE Name=''Workbench.SessionHost.exe''');
+  Processes := Wmi.ExecQuery('SELECT ProcessId, ExecutablePath FROM Win32_Process WHERE Name=''TermFold.SessionHost.exe''');
   for I := 0 to Processes.Count - 1 do begin
     Item := Processes.ItemIndex(I);
     if CompareText(String(Item.ExecutablePath), HostPath) = 0 then begin
@@ -84,6 +90,17 @@ begin
       Remaining := Wmi.ExecQuery('SELECT ExecutablePath FROM Win32_Process WHERE ProcessId=' + IntToStr(Integer(Item.ProcessId)));
       if Remaining.Count > 0 then begin
         if CompareText(String(Remaining.ItemIndex(0).ExecutablePath), HostPath) = 0 then begin Result := False; Exit; end;
+      end;
+    end;
+  end;
+  // Builds before 0.1.0-preview.5 installed the host as Workbench.SessionHost.exe. It uses the old pipe
+  // identity, so the graceful shutdown above cannot reach it; end it directly before the files are replaced.
+  Processes := Wmi.ExecQuery('SELECT ProcessId, ExecutablePath FROM Win32_Process WHERE Name=''Workbench.SessionHost.exe''');
+  for I := 0 to Processes.Count - 1 do begin
+    Item := Processes.ItemIndex(I);
+    if CompareText(String(Item.ExecutablePath), ExpandConstant('{app}\host\Workbench.SessionHost.exe')) = 0 then begin
+      if not Exec(ExpandConstant('{sys}\taskkill.exe'), '/PID ' + IntToStr(Integer(Item.ProcessId)) + ' /T /F', '', SW_HIDE, ewWaitUntilTerminated, ExitCode) then begin
+        Result := False; Exit;
       end;
     end;
   end;

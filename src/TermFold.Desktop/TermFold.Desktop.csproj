@@ -1,0 +1,41 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <OutputType Condition="'$(OS)' == 'Windows_NT' and '$(RuntimeIdentifier)' == ''">WinExe</OutputType>
+    <OutputType Condition="$([System.String]::Copy('$(RuntimeIdentifier)').StartsWith('win-'))">WinExe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <ApplicationManifest Condition="'$(OS)' == 'Windows_NT'">app.manifest</ApplicationManifest>
+    <ApplicationIcon Condition="'$(OS)' == 'Windows_NT'">Assets/app.ico</ApplicationIcon>
+    <AssemblyName>TermFold</AssemblyName>
+    <Product>TermFold</Product>
+    <Title>TermFold</Title>
+    <AvaloniaUseCompiledBindingsByDefault>false</AvaloniaUseCompiledBindingsByDefault>
+    <!-- Start-up is dominated by JIT of Avalonia/AtomUI; precompiling the published build removes most of it. -->
+    <PublishReadyToRun Condition="'$(Configuration)' == 'Release'">true</PublishReadyToRun>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Avalonia.Desktop" Version="12.2.1" />
+    <PackageReference Include="Avalonia.Themes.Fluent" Version="12.2.1" />
+    <PackageReference Include="Iciclecreek.Avalonia.Terminal" Version="4.2.1" />
+    <PackageReference Include="Serilog.Sinks.File" Version="7.0.0" />
+    <PackageReference Include="AtomUI.Desktop.Controls" Version="6.3.3" />
+    <PackageReference Include="AtomUI.Desktop.Controls.Themes.AntDesign" Version="6.3.3" />
+    <ProjectReference Include="../TermFold.Data/TermFold.Data.csproj" />
+    <ProjectReference Include="../TermFold.Sessions/TermFold.Sessions.csproj" />
+    <ProjectReference Include="../TermFold.SessionHost/TermFold.SessionHost.csproj" ReferenceOutputAssembly="false" />
+  </ItemGroup>
+  <ItemGroup>
+    <Content Include="Assets/app.ico" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <AvaloniaResource Include="Assets/app.png" />
+    <Content Include="Assets/app.png" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+  </ItemGroup>
+  <Target Name="CopySessionHost" AfterTargets="Build">
+    <ItemGroup><HostFiles Include="../TermFold.SessionHost/bin/$(Configuration)/net10.0/*" /></ItemGroup>
+    <Copy SourceFiles="@(HostFiles)" DestinationFolder="$(OutDir)host" SkipUnchangedFiles="true" />
+  </Target>
+  <Target Name="PublishSessionHost" AfterTargets="Publish">
+    <MSBuild Projects="../TermFold.SessionHost/TermFold.SessionHost.csproj" Targets="Publish" Properties="Configuration=$(Configuration);PublishDir=$(PublishDir)host/;RuntimeIdentifier=$(RuntimeIdentifier);SelfContained=$(SelfContained);PublishAot=$(PublishAot)" />
+  </Target>
+</Project>

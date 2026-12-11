@@ -1,6 +1,6 @@
 # 架构与产品化走查（2026-12-11）
 
-范围：`src/Workbench.Desktop`、`Workbench.SessionHost`、`Workbench.Sessions`、`Workbench.Protocol`、`Workbench.Data`、`tests/`、`scripts/`。方法：两路只读审计（桌面交互/逻辑、后台并发/性能）+ 热路径逐行检查 + 真实桌面与 PTY 回归。
+范围：`src/TermFold.Desktop`、`TermFold.SessionHost`、`TermFold.Sessions`、`TermFold.Protocol`、`TermFold.Data`、`tests/`、`scripts/`。方法：两路只读审计（桌面交互/逻辑、后台并发/性能）+ 热路径逐行检查 + 真实桌面与 PTY 回归。
 
 ## 本轮已修
 
@@ -50,7 +50,7 @@
 
 1. **协议二进制帧**：output/exit 走 `len|kind|payload`，控制消息保留 JSON；去掉 `JsonElement` 中转与 base64，可显著降低高输出会话的 CPU/GC。
 2. **常驻管理连接 + 事件推送**：替换每 3 秒新建命名管道与全量 `list`，由 Host 的 `_changed` 广播 `session-changed`。
-3. **`WorkbenchStore` 并发保护**：`DeleteSession`/`DeleteProject` 是读-改-写，需实例级 `SemaphoreSlim` 或 SQL 条件更新。
+3. **`TermFoldStore` 并发保护**：`DeleteSession`/`DeleteProject` 是读-改-写，需实例级 `SemaphoreSlim` 或 SQL 条件更新。
 4. **PTY 读取可取消**：给 pump 加 `CancellationToken`，并订阅 `ProcessExited` 作为第二退出来源，避免依赖 EOF。
 5. **`Resize`/`Kill` 的 sync-over-async**：UI 线程上最多阻塞 20 秒，应改为折叠（coalescing）异步发送。
 6. **Attach 快照在锁内复制 1 MiB**：锁内只快照引用列表，出锁再拼接/序列化。
@@ -60,7 +60,7 @@
 
 8. `LoadState` 单条坏记录容错；恢复会话 `ExitCode` 不要伪造 `-1`。
 9. 日志文件名按 pipe 区分，避免多实例轮转冲突。
-10. 删除 `WorkbenchStore.Json` 死字段，统一 JSON options；`LoadLayout` 增加深度校验。
+10. 删除 `TermFoldStore.Json` 死字段，统一 JSON options；`LoadLayout` 增加深度校验。
 11. 错误提示本地化（不再直接透出宿主英文异常）。
 12. 工具预设“删除”按钮禁用态与空状态。
 13. 统一尺寸/字号常量（标题栏 236 vs 侧栏默认 248 等）。

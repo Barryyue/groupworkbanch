@@ -31,11 +31,11 @@ jobs:
       - name: Run data and session regression runners
         shell: pwsh
         run: |
-          dotnet run --project src/Workbench.Data/Verification/Workbench.Data.Verification.csproj -c Release
+          dotnet run --project src/TermFold.Data/Verification/TermFold.Data.Verification.csproj -c Release
           if ($LASTEXITCODE -ne 0) { throw 'Data verification failed.' }
           $suffix = if ($IsWindows) { '.exe' } else { '' }
-          $hostPath = Join-Path $PWD "src/Workbench.SessionHost/bin/Release/net10.0/Workbench.SessionHost$suffix"
-          dotnet run --project tests/Workbench.Smoke/Workbench.Smoke.csproj -c Release -- $hostPath
+          $hostPath = Join-Path $PWD "src/TermFold.SessionHost/bin/Release/net10.0/TermFold.SessionHost$suffix"
+          dotnet run --project tests/TermFold.Smoke/TermFold.Smoke.csproj -c Release -- $hostPath
           if ($LASTEXITCODE -ne 0) { throw 'Session smoke tests failed.' }
       - name: Run Windows desktop acceptance
         if: runner.os == 'Windows'

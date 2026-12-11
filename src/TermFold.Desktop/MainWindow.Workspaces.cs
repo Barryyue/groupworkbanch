@@ -1,0 +1,148 @@
+using System.Diagnostics;
+using Avalonia;
+using Avalonia.Controls;
+using TermFold.Data;
+
+namespace TermFold.Desktop;
+
+public sealed partial class MainWindow
+{
+    private void BeginWorkspace(string projectId, string sessionId, string name)
+    {
+        SaveWorkspaceSnapshot();
+        var workspace = new WorkspacePaneState { ProjectId = projectId, Name = name,
+            Panes = PaneLayout.Single(sessionId), SelectedSessionId = sessionId };
+        _layout.WorkspaceTabs.Add(workspace);
+        WorkspaceLayout.Select(_layout, workspace, projectId);
+    }
+
+    /// <summary>Adds a terminal as another pane of the active workspace, or starts a workspace when none exists.</summary>
+    private void AttachSessionToWorkspace(string projectId, string sessionId, string name, string orientation = "vertical")
+    {
+        var current = WorkspaceLayout.Current(_layout);
+        if (current is null || current.ProjectId != projectId || current.Panes is null || current.SelectedSessionId is null)
+        {
+            BeginWorkspace(projectId, sessionId, name);
+            return;
+        }
+        SaveWorkspaceSnapshot();
+        _layout.Panes = PaneLayout.Split(current.Panes, current.SelectedSessionId, sessionId, orientation);
+        _layout.SelectedSessionId = sessionId;
+        WorkspaceLayout.Select(_layout, current, projectId);
+        _layout.SelectedSessionId = sessionId;
+    }
+
+    private void RestoreRunningWorkspaces()
+    {
+        WorkspaceLayout.Migrate(_layout);
+        foreach (var workspace in _layout.WorkspaceTabs)
+        {
+            var valid = _sessions.Where(s => s.ProjectId == workspace.ProjectId).Select(s => s.Id).ToHashSet();
+            workspace.Panes = PaneLayout.Normalize(workspace.Panes, valid);
+            var ids = PaneLayout.SessionIds(workspace.Panes).ToArray();
+            if (!ids.Contains(workspace.SelectedSessionId)) workspace.SelectedSessionId = ids.FirstOrDefault();
+            workspace.SecondarySessionId = ids.FirstOrDefault(id => id != workspace.SelectedSessionId);
+        }
+        var owned = _layout.WorkspaceTabs.SelectMany(w => PaneLayout.SessionIds(w.Panes)).ToHashSet();
+        foreach (var session in _sessions.Where(s => !owned.Contains(s.Id) && _projects.Any(p => p.Id == s.ProjectId)))
+            _layout.WorkspaceTabs.Add(new WorkspacePaneState { ProjectId = session.ProjectId!, Name = session.Name,
+                Panes = PaneLayout.Single(session.Id), SelectedSessionId = session.Id });
+    }
+
+    private async Task RenameWorkspaceAsync(WorkspacePaneState workspace)
+    {
+        if (!_layout.WorkspaceTabs.Contains(workspace)) return;
+        var dialog = new FormDialog("重命名工作区");
+        var name = dialog.Text("工作区名称", workspace.Name);
+        dialog.Note("名称显示在顶部标签和侧栏，仅用于区分工作区；不会重命名终端进程或目录。");
+        dialog.Actions(async () =>
+        {
+            var value = (name.Text ?? "").Trim();
+            if (value.Length == 0) throw new ArgumentException("工作区名称不能为空。");
+            if (value.Length > 60) throw new ArgumentException("工作区名称最多 60 个字符。");
+            await ApplyWorkspaceRenameAsync(workspace, value);
+        });
+        await dialog.ShowDialog<bool>(this);
+    }
+
+    /// <summary>Renames a workspace in the tab bar, the sidebar and the persisted layout.</summary>
+    internal async Task ApplyWorkspaceRenameAsync(WorkspacePaneState workspace, string name)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(name);
+        if (!_layout.WorkspaceTabs.Contains(workspace)) return;
+        workspace.Name = name.Trim();
+        SaveLayout(); RenderNavigation(); await RenderWorkspaceAsync();
+    }
+
+    /// <summary>Reorders workspaces inside their folder; order is persisted with the layout.</summary>
+    internal void MoveWorkspace(WorkspacePaneState workspace, int delta)
+    {
+        var index = _layout.WorkspaceTabs.IndexOf(workspace);
+        if (index < 0) return;
+        var siblings = _layout.WorkspaceTabs.Where(candidate => candidate.ProjectId == workspace.ProjectId).ToList();
+        var position = siblings.IndexOf(workspace);
+        var targetPosition = position + delta;
+        if (targetPosition < 0 || targetPosition >= siblings.Count) return;
+        var targetIndex = _layout.WorkspaceTabs.IndexOf(siblings[targetPosition]);
+        (_layout.WorkspaceTabs[index], _layout.WorkspaceTabs[targetIndex]) = (_layout.WorkspaceTabs[targetIndex], _layout.WorkspaceTabs[index]);
+        _workspaceKey = ""; SaveLayout(); RenderNavigation();
+    }
+
+    private async Task SelectWorkspaceAsync(WorkspacePaneState workspace)
+    {
+        SaveWorkspaceSnapshot();
+        WorkspaceLayout.Select(_layout, workspace, workspace.ProjectId);
+        SaveLayout(); RenderNavigation(); await RenderWorkspaceAsync(); FocusActiveTerminal();
+        await RefreshGitStatusAsync(force: true);
+    }
+
+    private async Task CloseWorkspaceAsync(WorkspacePaneState workspace)
+    {
+        if (!await ConfirmCloseSessionsAsync(PaneLayout.SessionIds(workspace.Panes))) return;
+        await _createLock.WaitAsync();
+        await _refreshGate.WaitAsync();
+        try
+        {
+            SaveWorkspaceSnapshot();
+            foreach (var id in PaneLayout.SessionIds(workspace.Panes).ToArray())
+            {
+                if (_sessions.Any(s => s.Id == id && s.State == "running")) await _client.StopAsync(id);
+                await _client.DeleteAsync(id); ReleaseTerminal(id);
+                _sessions.RemoveAll(s => s.Id == id); _pendingExitedPanes.Remove(id);
+            }
+            _layout.WorkspaceTabs.Remove(workspace);
+            if (_layout.ActiveWorkspaceIds.GetValueOrDefault(workspace.ProjectId) == workspace.Id)
+                _layout.ActiveWorkspaceIds.Remove(workspace.ProjectId);
+            if (_layout.SelectedWorkspaceId == workspace.Id) RestoreWorkspaceSnapshot(workspace.ProjectId);
+            _workspaceKey = ""; SaveLayout(); RenderNavigation(); await RenderWorkspaceAsync();
+        }
+        finally { _refreshGate.Release(); _createLock.Release(); }
+    }
+
+    private ContextMenu CreateProjectContextMenu(ProjectProfile project)
+    {
+        var open = new MenuItem { Header = "打开目录" };
+        open.Click += (_, _) => OpenProjectDirectory(project.Directory);
+        var create = new MenuItem { Header = "新建工作区" };
+        create.Click += async (_, _) => await Guard(async () => { SaveWorkspaceSnapshot(); RestoreWorkspaceSnapshot(project.Id); await CreateShellAsync(); });
+        var remove = new MenuItem { Header = "从列表移除目录（保留磁盘文件）" };
+        remove.Click += async (_, _) => await Guard(() => RemoveProjectFromListAsync(project));
+        return new ContextMenu { ItemsSource = new object[] { open, create, new Separator(), remove } };
+    }
+
+    private static void OpenProjectDirectory(string path)
+    {
+        var start = new ProcessStartInfo(OperatingSystem.IsWindows() ? "explorer.exe" : OperatingSystem.IsMacOS() ? "open" : "xdg-open") { UseShellExecute = false };
+        start.ArgumentList.Add(path); Process.Start(start);
+    }
+
+    private async Task RemoveProjectFromListAsync(ProjectProfile project)
+    {
+        if (!await ConfirmAsync("从列表移除目录", $"将从列表移除「{project.Name}」，并结束该目录所有工作区的终端进程。磁盘目录和文件将保留，不会删除。")) return;
+        foreach (var workspace in _layout.WorkspaceTabs.Where(w => w.ProjectId == project.Id).ToArray()) await CloseWorkspaceAsync(workspace);
+        _store.DeleteProject(project.Id); _projects.RemoveAll(p => p.Id == project.Id);
+        WorkspaceLayout.RemoveProject(_layout, project.Id);
+        if (_layout.SelectedProjectId is null && _projects.FirstOrDefault() is { } next) RestoreWorkspaceSnapshot(next.Id);
+        SaveLayout(); RenderNavigation(); await RenderWorkspaceAsync(); await RefreshGitStatusAsync(force: true);
+    }
+}

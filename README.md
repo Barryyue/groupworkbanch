@@ -1,6 +1,6 @@
-﻿# TermFold
+# TermFold
 
-<img src="src/Workbench.Desktop/Assets/app.png" alt="TermFold folded terminal logo" width="96" height="96" />
+<img src="src/TermFold.Desktop/Assets/app.png" alt="TermFold folded terminal logo" width="96" height="96" />
 
 Cross-platform desktop CLI and AI terminal workspace built with .NET 10, Avalonia 12, official AtomUI NuGet packages, and a persistent isolated PTY host. Windows and Ubuntu 24.04 x64 self-contained builds pass real PTY lifecycle regression. Windows UI acceptance covers 46 scenarios, including failed-process output, host-restart workspace recovery, vector window controls, and workspace-scoped terminal creation. NativeAOT is an opt-in publish mode.
 
@@ -12,7 +12,7 @@ Requires .NET SDK 10.0.402 and PowerShell 7 (Windows PowerShell is supported on 
 ./scripts/run.ps1
 ```
 
-On Linux, run the desktop project directly with `dotnet run --project src/Workbench.Desktop/Workbench.Desktop.csproj`. Linux launches bash/sh by default and opens project folders with `xdg-open`; a desktop session with Avalonia's native Linux dependencies is required. The app groups terminals under project folders, supports side-by-side Shell/AI CLI sessions, and retains output while navigating. Settings, tool presets, project profiles and window layout persist under the platform's local application-data directory.
+On Linux, run the desktop project directly with `dotnet run --project src/TermFold.Desktop/TermFold.Desktop.csproj`. Linux launches bash/sh by default and opens project folders with `xdg-open`; a desktop session with Avalonia's native Linux dependencies is required. The app groups terminals under project folders, supports side-by-side Shell/AI CLI sessions, and retains output while navigating. Settings, tool presets, project profiles and window layout persist under the platform's local application-data directory.
 
 ## Build and publish
 
@@ -39,26 +39,26 @@ TermFold stores settings, projects, tool presets, session history, and window la
 
 On the first launch, when the new location has no `workbench.db`, TermFold copies data from the previous `GroupWorkbench` location, or the older `Workbench` location. SQLite's backup API includes committed WAL data; the old files stay in place as a rollback copy. Existing files in the new location are preserved, and an existing new database takes precedence. If migration is interrupted or fails, TermFold opens the old location and retries on a later launch. Close older app versions before upgrading to avoid two versions writing to separate copies after migration.
 
-Set `TERMFOLD_DATA` to select an explicit data location. The legacy `GROUPWORKBENCH_DATA` variable remains supported; `TERMFOLD_DATA` takes precedence when both are nonempty. Explicit locations are used directly without automatic migration, with an independent host pipe, state file and log under that location. Replay and host diagnostic logging settings take effect when a host starts; they do not reconfigure an already running host. The default data location keeps the legacy pipe identity for compatibility, imports existing legacy host metadata, and reports a host/application version mismatch so an idle host can be restarted from the command palette. Existing project paths, namespace names, database names, and protocol identities are retained for compatibility.
+Set `TERMFOLD_DATA` to select an explicit data location. The legacy `GROUPWORKBENCH_DATA` variable remains supported; `TERMFOLD_DATA` takes precedence when both are nonempty. Explicit locations are used directly without automatic migration, with an independent host pipe, state file and log under that location. Replay and host diagnostic logging settings take effect when a host starts; they do not reconfigure an already running host. The default data location keeps the legacy `workbench.db` file name and imports existing legacy host metadata, and reports a host/application version mismatch so an idle host can be restarted from the command palette. Since 0.1.0-preview.5 the projects, assemblies and the session host executable are named TermFold, so an upgrade replaces `host\Workbench.SessionHost.exe` with `host\TermFold.SessionHost.exe` and the installer stops the old host first.
 
 ## Brand assets
 
-The TermFold mark combines a terminal prompt with a folded upper-right corner. `src/Workbench.Desktop/Assets/app.png` is a transparent 1024 px RGBA image with optical padding. `app.ico` contains transparent 16, 20, 24, 32, 40, 48, 64, 128, and 256 px variants. Neither asset uses a black background or a black outline; keep the transparent margins when embedding the icon.
+The TermFold mark combines a terminal prompt with a folded upper-right corner. `src/TermFold.Desktop/Assets/app.png` is a transparent 1024 px RGBA image with optical padding. `app.ico` contains transparent 16, 20, 24, 32, 40, 48, 64, 128, and 256 px variants. Neither asset uses a black background or a black outline; keep the transparent margins when embedding the icon.
 
 ## Components
 
-- `src/Workbench.Desktop`: Avalonia/AtomUI workspace, terminal views, navigation, settings and dialogs.
-- `src/Workbench.Data`: SQLite configuration, environment resolution, executable diagnostics, and read-only Git status.
-- `src/Workbench.Sessions`: pipe client and terminal PTY connection adapter.
-- `src/Workbench.SessionHost`: separately running PTY/session host; UI restarts do not end live child processes.
-- `src/Workbench.Protocol`: versioned JSON-lines management protocol and raw terminal output frames.
-- `tests/Workbench.Smoke`: real PTY lifecycle and reconnect regression checks.
+- `src/TermFold.Desktop`: Avalonia/AtomUI workspace, terminal views, navigation, settings and dialogs.
+- `src/TermFold.Data`: SQLite configuration, environment resolution, executable diagnostics, and read-only Git status.
+- `src/TermFold.Sessions`: pipe client and terminal PTY connection adapter.
+- `src/TermFold.SessionHost`: separately running PTY/session host; UI restarts do not end live child processes.
+- `src/TermFold.Protocol`: versioned JSON-lines management protocol and raw terminal output frames.
+- `tests/TermFold.Smoke`: real PTY lifecycle and reconnect regression checks.
 
 Build and run backend smoke tests:
 
 ```powershell
-dotnet run --project tests/Workbench.Smoke/Workbench.Smoke.csproj
-dotnet build tests/Workbench.Smoke/Workbench.Smoke.csproj -c Release -v minimal
+dotnet run --project tests/TermFold.Smoke/TermFold.Smoke.csproj
+dotnet build tests/TermFold.Smoke/TermFold.Smoke.csproj -c Release -v minimal
 ```
 
 For deployment, copy the full session host output folder into the desktop output's `host` folder; `scripts/publish.ps1` does this. Host restart restores historical panes, workspace layout, titles, startup directories and launch configuration. A session host started by an older build is switched automatically once it is idle, so the version notice appears at most once instead of on every launch. The sidebar width is draggable and persisted, and shell titles reported through OSC 0/2 appear in the status bar. Background opacity below 100% makes the entire window translucent - title bar, sidebar, splitters, status bar and the terminals share one alpha. The material is requested from DWM rather than the compositor, because the compositor acrylic brush is built from the desktop wallpaper and therefore never contains the windows behind the window: Windows 11 22H2+ gets the same system acrylic/mica Windows Terminal uses, older systems get the Win32 accent acrylic/blur, and the default `transparent` material applies no blur at all, which is Windows Terminal with `useAcrylic = false` - the windows behind stay sharp. Dialogs keep an opaque shell, and every pane carries its tint on the pane frame so the pane header and the gap around the terminal stay readable instead of sitting on the bare desktop. Each terminal has a marker dot in front of its title: click it to cycle through colours (the first entry follows the tool preset) and the choice is stored with the layout. The window chrome keeps a slightly higher alpha than the terminal so the layout keeps a visual hierarchy. Default shortcuts follow Windows Terminal (including Ctrl+Shift+wheel opacity in 1% steps, Ctrl+wheel zoom, Ctrl+Shift+D duplicate, Ctrl+Alt+Left previous pane, Ctrl+Alt+1..8 workspace N, F11/Alt+Enter fullscreen, Ctrl+, settings), and the cursor blink can be turned off in Settings to save about 1% of one core. The default recovery setting (`ask`) keeps historical panes with a restart button; workspace context menus can restart all panes. Settings also offer `auto` and `never`. Running processes and in-memory replay do not survive a host or machine restart. The default exit policy (`graceful`) closes successful exits and preserves failed-process output; `always` and `never` are available. Closing running sessions asks for confirmation. Normal shells load the user's profile. Terminals that emit OSC 7 (PowerShell, bash, zsh, WSL prompts) update the session directory, so restarts and recovery reopen where the shell last was; without OSC 7 the startup directory is kept. If the streaming pipe drops while the host is alive, the pane reconnects automatically and resumes after the last byte it received; when the gap was already evicted from bounded replay, the pane reports the break instead of silently mixing two output streams.
