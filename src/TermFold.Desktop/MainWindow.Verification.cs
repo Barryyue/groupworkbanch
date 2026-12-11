@@ -26,6 +26,7 @@ public sealed partial class MainWindow
         var checks = new List<string>();
         var output = Path.Combine(Program.DataDirectory,"verification"); Directory.CreateDirectory(output);
         var created = new List<string>();
+        var hostStoppedForUpdate = false;
         try
         {
             _timer.Stop(); _gitTimer.Stop(); _settings.CloseToTray = false; _settings.ConfirmCloseRunningSessions = false;
@@ -707,13 +708,30 @@ public sealed partial class MainWindow
             await Task.Delay(6500);
             if (C<Border>("NoticeBorder").IsVisible) throw new Exception("A success notice did not clear itself.");
             checks.Add("Success notices clear themselves while errors stay until dismissed");
+            // The update flow stops the host before the installer replaces host binaries; without it the
+            // installer has to ask again (or fails on a locked file). Run last: it ends the isolated host.
+            var hostBeforeInstall = _client.HostProcessId;
+            hostStoppedForUpdate = await ShutdownHostForUpdateAsync();
+            if (!hostStoppedForUpdate)
+                throw new Exception("The update flow could not stop the background host.");
+            if (hostBeforeInstall is int staleHostPid)
+            {
+                var stillRunning = false;
+                try { using var staleHost = Process.GetProcessById(staleHostPid); stillRunning = !staleHost.HasExited; }
+                catch (ArgumentException) { }
+                if (stillRunning) throw new Exception($"The background host (pid {staleHostPid}) is still running after the update shutdown.");
+            }
+            checks.Add("Update install stops the background host before opening the installer");
             File.WriteAllText(Path.Combine(output,"ui-result.json"),JsonSerializer.Serialize(new UiVerificationResult(true, checks), DesktopJsonContext.Instance.UiVerificationResult));
         }
         catch(Exception ex)
         { File.WriteAllText(Path.Combine(output,"ui-result.json"),JsonSerializer.Serialize(new UiVerificationResult(false, checks, ex.ToString()), DesktopJsonContext.Instance.UiVerificationResult)); Environment.ExitCode = 1; }
         finally
         {
-            foreach(var id in created) { try { await _client.StopAsync(id); } catch { } }
+            if (!hostStoppedForUpdate)
+            {
+                foreach(var id in created) { try { await _client.StopAsync(id); } catch { } }
+            }
             var hostPid = _client.HostProcessId;
             Quit();
             if(hostPid is > 0) { try { Process.GetProcessById(hostPid.Value).Kill(true); } catch { } }
