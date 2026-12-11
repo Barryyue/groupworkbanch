@@ -3,11 +3,24 @@ $ErrorActionPreference = 'Stop'
 if ($Version -notmatch '^\d+\.\d+\.\d+(-preview\.\d+)?$' -or ($Channel -eq 'stable' -and $Version.Contains('-')) -or ($Channel -eq 'preview' -and -not $Version.Contains('-'))) { throw 'Version/channel mismatch.' }
 if ($Repository -notmatch '^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$') { throw 'Invalid GitHub repository.' }
 if (-not $PackageDirectory) { $PackageDirectory = Join-Path $PSScriptRoot "../artifacts/releases/$Version/packages" }
-$assets = @(Get-ChildItem $PackageDirectory -File | Where-Object { $_.Name -match "^TermFold-$([regex]::Escape($Version))-(win|linux)-(x64|arm64)(-setup\.exe|\.deb|\.tar\.gz)$" } | ForEach-Object {
-  if ($_.Name -notmatch '-((win|linux)-(x64|arm64))') { throw 'Missing runtime.' }
+$assets = @(Get-ChildItem $PackageDirectory -File | Where-Object { $_.Name -match "^TermFold-$([regex]::Escape($Version))-(win|linux|osx)-(x64|arm64)(-setup\.exe|\.deb|\.rpm|\.pkg\.tar\.zst|\.zip|\.dmg|\.tar\.gz)$" } | ForEach-Object {
+  if ($_.Name -notmatch '-((win|linux|osx)-(x64|arm64))') { throw 'Missing runtime.' }
   [ordered]@{ runtime = $Matches[1]; fileName = $_.Name; url = "https://github.com/$Repository/releases/download/v$Version/$($_.Name)"; sha256 = (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant(); size = $_.Length }
 })
-foreach ($required in @("TermFold-$Version-win-x64-setup.exe", "TermFold-$Version-linux-x64.deb", "TermFold-$Version-linux-x64.tar.gz")) {
+# Every published runtime must carry a package the client can install, so a missing runner fails the
+# release instead of shipping a channel that silently cannot update one platform.
+foreach ($required in @(
+  "TermFold-$Version-win-x64-setup.exe",
+  "TermFold-$Version-win-x64.zip",
+  "TermFold-$Version-linux-x64.deb",
+  "TermFold-$Version-linux-x64.rpm",
+  "TermFold-$Version-linux-x64.pkg.tar.zst",
+  "TermFold-$Version-linux-x64.tar.gz",
+  "TermFold-$Version-osx-x64.dmg",
+  "TermFold-$Version-osx-arm64.dmg",
+  "TermFold-$Version-osx-x64.tar.gz",
+  "TermFold-$Version-osx-arm64.tar.gz"
+)) {
   if ($required -notin $assets.fileName) { throw "Missing required package: $required" }
 }
 [ordered]@{ schemaVersion = 1; channel = $Channel; version = $Version; releaseUrl = "https://github.com/$Repository/releases/tag/v$Version"; assets = $assets } | ConvertTo-Json -Depth 8 | Set-Content "$PackageDirectory/$Channel.json" -Encoding utf8NoBOM

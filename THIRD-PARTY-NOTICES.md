@@ -1,5 +1,7 @@
 # Third-party components
 
+TermFold itself is licensed under the GNU Lesser General Public License, version 3 or later (`LGPL-3.0-or-later`); see `LICENSE` and `COPYING`. The components below keep their own licenses and notices.
+
 TermFold references the official AtomUI 6.3.3 NuGet packages (`AtomUI.Desktop.Controls` and `AtomUI.Desktop.Controls.Themes.AntDesign`). AtomUI is restored as published binaries, not built from `third_party/AtomUI`.
 
 | Component | Version / source | License |

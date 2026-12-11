@@ -5,5 +5,8 @@
     <FileVersion>$(Version.Split('-')[0]).0</FileVersion>
     <InformationalVersion>$(Version)</InformationalVersion>
     <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
+    <!-- TermFold is LGPL-3.0-or-later; see LICENSE and COPYING. -->
+    <PackageLicenseExpression>LGPL-3.0-or-later</PackageLicenseExpression>
+    <Copyright>Copyright (C) 2026 Barryyue</Copyright>
   </PropertyGroup>
 </Project>

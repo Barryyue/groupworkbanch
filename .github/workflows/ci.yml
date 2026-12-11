@@ -7,10 +7,20 @@ permissions:
   contents: read
 jobs:
   build:
+    name: Build (${{ matrix.runtime }})
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, ubuntu-24.04]
+        include:
+          - os: windows-latest
+            runtime: win-x64
+          - os: ubuntu-24.04
+            runtime: linux-x64
+          # macos-latest is Apple Silicon; macos-15-intel is the last x86_64 image GitHub hosts.
+          - os: macos-latest
+            runtime: osx-arm64
+          - os: macos-15-intel
+            runtime: osx-x64
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -57,4 +67,76 @@ jobs:
           if-no-files-found: ignore
       - name: Publish self-contained application
         shell: pwsh
-        run: ./scripts/publish.ps1 -Runtime ${{ runner.os == 'Windows' && 'win-x64' || 'linux-x64' }} -SelfContained
+        run: ./scripts/publish.ps1 -Runtime ${{ matrix.runtime }} -SelfContained
+
+  # The portable linux-x64 build is the same binary on every glibc distribution, so the release
+  # pipeline only publishes one tarball; this job proves it actually runs on the distributions users
+  # install from. The container images are the distribution defaults, not slim variants.
+  distro:
+    name: Linux distro (${{ matrix.distro }})
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - distro: arch
+            image: archlinux:latest
+          - distro: fedora
+            image: fedora:latest
+          - distro: debian
+            image: debian:stable
+          - distro: almalinux
+            image: almalinux:9
+    container:
+      image: ${{ matrix.image }}
+    steps:
+      # Checkout and setup-dotnet are node actions, so git, tar and the C library have to exist
+      # before them; the minimal distribution images ship neither git nor curl.
+      - name: Install build prerequisites
+        shell: bash
+        run: |
+          set -euo pipefail
+          case "${{ matrix.distro }}" in
+            arch)
+              pacman -Sy --noconfirm --needed archlinux-keyring
+              pacman -Syu --noconfirm --needed git curl ca-certificates tar gzip icu openssl
+              ;;
+            fedora | almalinux)
+              dnf install -y --setopt=install_weak_deps=False git curl ca-certificates tar gzip libicu openssl-libs
+              ;;
+            debian)
+              export DEBIAN_FRONTEND=noninteractive
+              apt-get update
+              apt-get install -y --no-install-recommends git curl ca-certificates tar gzip libicu-dev libssl3
+              ;;
+            *)
+              echo "No package list for ${{ matrix.distro }}." >&2
+              exit 1
+              ;;
+          esac
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - run: dotnet restore TermFold.slnx
+      - run: dotnet build TermFold.slnx -c Release --no-restore
+      - name: Run data verification
+        run: dotnet run --project src/TermFold.Data/Verification/TermFold.Data.Verification.csproj -c Release
+      - name: Run session smoke tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          hostPath="$PWD/src/TermFold.SessionHost/bin/Release/net10.0/TermFold.SessionHost"
+          # The suite chains dozens of timing-sensitive PTY checks; a loaded shared runner can stall past a
+          # wait even when the product is healthy. Retry once so a stall costs a rerun instead of a release.
+          for attempt in 1 2; do
+            if dotnet run --project tests/TermFold.Smoke/TermFold.Smoke.csproj -c Release -- "$hostPath"; then
+              exit 0
+            fi
+            if [ "$attempt" = 2 ]; then
+              echo 'Session smoke tests failed twice.' >&2
+              exit 1
+            fi
+            echo "Smoke attempt $attempt failed; retrying once."
+            sleep 5
+          done

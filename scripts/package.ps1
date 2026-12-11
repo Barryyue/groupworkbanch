@@ -1,5 +1,5 @@
 param(
-  [ValidateSet('win-x64','win-arm64','linux-x64','linux-arm64')][string]$Runtime,
+  [ValidateSet('win-x64','win-arm64','linux-x64','linux-arm64','osx-x64','osx-arm64')][string]$Runtime,
   [string]$Version = '',
   [switch]$Aot,
   [switch]$SkipPublish,
@@ -14,24 +14,36 @@ $mode = if ($Aot) { 'aot' } else { 'self-contained' }
 $publish = Join-Path $root "artifacts/TermFold-$Runtime-$mode"
 $exe = if ($Runtime.StartsWith('win-')) { 'TermFold.exe' } else { 'TermFold' }
 $hostExe = if ($Runtime.StartsWith('win-')) { 'TermFold.SessionHost.exe' } else { 'TermFold.SessionHost' }
-foreach ($required in @($exe, "host/$hostExe", 'THIRD-PARTY-NOTICES.md', 'licenses/AtomUI-LICENSE.txt')) {
+foreach ($required in @($exe, "host/$hostExe", 'THIRD-PARTY-NOTICES.md', 'LICENSE', 'COPYING', 'licenses/AtomUI-LICENSE.txt')) {
   if (-not (Test-Path (Join-Path $publish $required))) { throw "Missing publish artifact: $required" }
 }
 $dist = Join-Path $root "artifacts/releases/$Version/packages"
 New-Item -ItemType Directory -Force $dist | Out-Null
+$icon = Join-Path $root 'src/TermFold.Desktop/Assets/app.png'
+$numericVersion = $Version.Split('-')[0]
 if ($Runtime.StartsWith('win-')) {
   if (-not $IsWindows) { throw 'Build Windows installers on Windows.' }
+  # Self-update payload: the published tree as a zip. The app swaps this into its install directory
+  # itself, so setup.exe is only needed for the first install and for uninstall.
+  $zipPath = Join-Path $dist "TermFold-$Version-$Runtime.zip"
+  if (Test-Path $zipPath) { Remove-Item $zipPath -Force }
+  Compress-Archive -Path (Join-Path $publish '*') -DestinationPath $zipPath -CompressionLevel Optimal
   $iscc = Get-Command ISCC.exe -ErrorAction SilentlyContinue
   $compiler = if ($InnoCompiler) { $InnoCompiler } elseif ($iscc) { $iscc.Source } else { "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" }
   if (-not (Test-Path $compiler)) { throw 'Install Inno Setup 6 or put ISCC.exe on PATH.' }
   & $compiler "/DAppVersion=$Version" "/DPublishDir=$publish" "/DOutputDir=$dist" "/DRuntime=$Runtime" "$PSScriptRoot/installer.iss"
   if ($LASTEXITCODE -ne 0) { throw 'Inno Setup failed.' }
-} else {
+} elseif ($Runtime.StartsWith('linux-')) {
   if (-not $IsLinux) { throw 'Build Linux packages on Linux.' }
   $arch = if ($Runtime.EndsWith('arm64')) { 'arm64' } else { 'amd64' }
+  $rpmArch = if ($Runtime.EndsWith('arm64')) { 'aarch64' } else { 'x86_64' }
+  # Debian sorts "~" before the empty string, so a preview installs below its release; rpm and
+  # pacman use the same idea with a leading "0." release and a ".preview.N" version segment.
   $debVersion = $Version.Replace('-preview.', '~preview.')
+  $rpmRelease = if ($Version.Contains('-')) { '0.' + $Version.Split('-', 2)[1] } else { '1' }
+  $pkgVersion = $Version.Replace('-preview.', '.preview.')
   # Stage on the Linux filesystem; Windows-mounted workspaces may expose fixed 0777 modes.
-  $stage = Join-Path ([IO.Path]::GetTempPath()) ("termfold-deb-" + [guid]::NewGuid().ToString('N'))
+  $stage = Join-Path ([IO.Path]::GetTempPath()) ("termfold-linux-" + [guid]::NewGuid().ToString('N'))
   $app = Join-Path $stage 'opt/termfold'
   New-Item -ItemType Directory -Force $app, "$stage/DEBIAN", "$stage/usr/share/applications", "$stage/usr/bin", "$stage/usr/share/icons/hicolor/1024x1024/apps" | Out-Null
   Copy-Item "$publish/*" $app -Recurse
@@ -59,7 +71,6 @@ StartupWMClass=TermFold
 #!/bin/sh
 exec /opt/termfold/TermFold "$@"
 '@ | Set-Content "$stage/usr/bin/termfold" -Encoding utf8NoBOM
-  $icon = Join-Path $root 'src/TermFold.Desktop/Assets/app.png'
   if (Test-Path $icon) { Copy-Item $icon "$stage/usr/share/icons/hicolor/1024x1024/apps/termfold.png" }
   $directories = @($stage) + @(Get-ChildItem $stage -Directory -Recurse | ForEach-Object FullName)
   $files = @(Get-ChildItem $stage -File -Recurse | ForEach-Object FullName)
@@ -74,8 +85,134 @@ exec /opt/termfold/TermFold "$@"
   if ($LASTEXITCODE -ne 0) { throw 'dpkg-deb failed.' }
   & tar -czf "$dist/TermFold-$Version-$Runtime.tar.gz" -C $app .
   if ($LASTEXITCODE -ne 0) { throw 'tar failed.' }
+
+  # Fedora / RHEL / openSUSE install the same self-contained tree through rpm.
+  $rpmTop = Join-Path ([IO.Path]::GetTempPath()) ("termfold-rpm-" + [guid]::NewGuid().ToString('N'))
+  New-Item -ItemType Directory -Force "$rpmTop/SPECS", "$rpmTop/SOURCES", "$rpmTop/BUILD", "$rpmTop/BUILDROOT", "$rpmTop/RPMS", "$rpmTop/SRPMS" | Out-Null
+  $rpmFiles = @('/opt/termfold', '/usr/bin/termfold', '/usr/share/applications/termfold.desktop')
+  if (Test-Path "$stage/usr/share/icons/hicolor/1024x1024/apps/termfold.png") { $rpmFiles += '/usr/share/icons/hicolor/1024x1024/apps/termfold.png' }
+  $rpmFileList = $rpmFiles -join [Environment]::NewLine
+  @"
+Name: termfold
+Version: $numericVersion
+Release: $rpmRelease
+Summary: TermFold terminal workspace
+# TermFold is LGPL-3.0-or-later; rpm requires the tag to be present.
+License: LGPL-3.0-or-later
+BuildArch: $rpmArch
+# The payload is self-contained; scanning the bundled .so files only invents dependencies.
+AutoReqProv: no
+Requires: glibc >= 2.17, libgcc, libstdc++, openssl-libs, fontconfig, freetype, libX11, libICE, libSM
+
+%description
+TermFold terminal workspace.
+
+%install
+mkdir -p %{buildroot}
+cp -a %{_sourcedir}/opt %{buildroot}/
+cp -a %{_sourcedir}/usr %{buildroot}/
+
+%files
+$rpmFileList
+"@ | Set-Content "$rpmTop/SPECS/termfold.spec" -Encoding utf8NoBOM
+  & rpmbuild -bb --define "_topdir $rpmTop" --define "_sourcedir $stage" "$rpmTop/SPECS/termfold.spec"
+  if ($LASTEXITCODE -ne 0) { throw 'rpmbuild failed.' }
+  $built = Get-ChildItem "$rpmTop/RPMS" -Filter '*.rpm' -Recurse | Select-Object -First 1
+  if (-not $built) { throw 'rpmbuild produced no package.' }
+  Copy-Item $built.FullName "$dist/TermFold-$Version-$Runtime.rpm"
+
+  # Arch installs the same tree as a pacman package: a tar with .PKGINFO and a .MTREE index.
+  $pkgRoot = Join-Path ([IO.Path]::GetTempPath()) ("termfold-pkg-" + [guid]::NewGuid().ToString('N'))
+  New-Item -ItemType Directory -Force $pkgRoot | Out-Null
+  Copy-Item "$stage/opt" $pkgRoot -Recurse
+  Copy-Item "$stage/usr" $pkgRoot -Recurse
+  $installedSize = [long]((Get-ChildItem $pkgRoot -File -Recurse | Measure-Object -Property Length -Sum).Sum)
+  @"
+# Generated by TermFold packaging; do not edit.
+pkgname = termfold
+pkgbase = termfold
+pkgver = $pkgVersion
+pkgdesc = TermFold terminal workspace
+url = https://github.com/Barryyue/termfold
+builddate = $([DateTimeOffset]::UtcNow.ToUnixTimeSeconds())
+packager = TermFold <noreply@github.com>
+size = $installedSize
+arch = $rpmArch
+license = LGPL-3.0-or-later
+depend = glibc
+depend = gcc-libs
+depend = libx11
+depend = libice
+depend = libsm
+depend = fontconfig
+depend = freetype2
+depend = openssl
+"@ | Set-Content "$pkgRoot/.PKGINFO" -Encoding utf8NoBOM
+  Push-Location $pkgRoot
+  try {
+    & bsdtar -czf .MTREE --format=mtree --options="!all,use-set,type,uid,gid,mode,time,size,md5,sha256,link" .PKGINFO opt usr
+    if ($LASTEXITCODE -ne 0) { throw 'bsdtar .MTREE failed.' }
+    & bsdtar -cf package.tar .PKGINFO .MTREE opt usr
+    if ($LASTEXITCODE -ne 0) { throw 'bsdtar package failed.' }
+    & zstd -q -T0 -10 -f package.tar -o "$dist/TermFold-$Version-$Runtime.pkg.tar.zst"
+    if ($LASTEXITCODE -ne 0) { throw 'zstd failed.' }
+  } finally { Pop-Location }
+} elseif ($Runtime.StartsWith('osx-')) {
+  if (-not $IsMacOS) { throw 'Build macOS packages on macOS.' }
+  $stage = Join-Path ([IO.Path]::GetTempPath()) ("termfold-macos-" + [guid]::NewGuid().ToString('N'))
+  $contents = Join-Path $stage 'TermFold.app/Contents'
+  $macos = Join-Path $contents 'MacOS'
+  $resources = Join-Path $contents 'Resources'
+  New-Item -ItemType Directory -Force $macos, $resources | Out-Null
+  Copy-Item "$publish/*" $macos -Recurse
+  if (Test-Path $icon) {
+    $iconset = Join-Path ([IO.Path]::GetTempPath()) ("termfold-iconset-" + [guid]::NewGuid().ToString('N'))
+    try {
+      New-Item -ItemType Directory -Force $iconset | Out-Null
+      foreach ($size in 16, 32, 128, 256, 512) {
+        & sips -z $size $size $icon --out (Join-Path $iconset "icon_${size}x${size}.png") | Out-Null
+        $double = $size * 2
+        & sips -z $double $double $icon --out (Join-Path $iconset "icon_${size}x${size}@2x.png") | Out-Null
+      }
+      & iconutil -c icns $iconset -o (Join-Path $resources 'app.icns')
+      if ($LASTEXITCODE -ne 0) { throw 'iconutil failed.' }
+    } catch { Write-Warning "Skipping the macOS icon: $_" }
+    finally { if (Test-Path $iconset) { Remove-Item $iconset -Recurse -Force } }
+  }
+  # CFBundleVersion only accepts dot-separated numbers; the full version stays in GetInfoString.
+  @"
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleName</key><string>TermFold</string>
+  <key>CFBundleDisplayName</key><string>TermFold</string>
+  <key>CFBundleIdentifier</key><string>com.github.barryyue.termfold</string>
+  <key>CFBundleVersion</key><string>$numericVersion</string>
+  <key>CFBundleShortVersionString</key><string>$numericVersion</string>
+  <key>CFBundleGetInfoString</key><string>TermFold $Version</string>
+  <key>CFBundlePackageType</key><string>APPL</string>
+  <key>CFBundleExecutable</key><string>TermFold</string>
+  <key>CFBundleIconFile</key><string>app</string>
+  <key>LSMinimumSystemVersion</key><string>12.0</string>
+  <key>LSApplicationCategoryType</key><string>public.app-category.developer-tools</string>
+  <key>NSHighResolutionCapable</key><true/>
+</dict>
+</plist>
+"@ | Set-Content (Join-Path $contents 'Info.plist') -Encoding utf8NoBOM
+  # Portable archive of the bundle. tar keeps the executable bit and the .app layout, so extracting
+  # it anywhere gives a runnable application without an installer.
+  & tar -czf "$dist/TermFold-$Version-$Runtime.tar.gz" -C $stage TermFold.app
+  if ($LASTEXITCODE -ne 0) { throw 'tar failed.' }
+  # Disk image for first-time installs, with the usual drag-to-Applications shortcut.
+  try { New-Item -ItemType SymbolicLink -Path (Join-Path $stage 'Applications') -Target '/Applications' | Out-Null }
+  catch { Write-Warning "Skipping the Applications shortcut: $_" }
+  & hdiutil create -volname "TermFold $Version" -srcfolder $stage -ov -format UDZO "$dist/TermFold-$Version-$Runtime.dmg"
+  if ($LASTEXITCODE -ne 0) { throw 'hdiutil failed.' }
+} else {
+  throw "Unsupported runtime: $Runtime"
 }
-Get-ChildItem $dist -File | Where-Object { $_.Name -like "TermFold-$Version-$Runtime*" -and $_.Extension -in @('.exe', '.deb', '.gz') } | ForEach-Object {
+Get-ChildItem $dist -File | Where-Object { $_.Name -like "TermFold-$Version-$Runtime*" -and $_.Extension -in @('.exe', '.deb', '.rpm', '.zst', '.zip', '.dmg', '.gz') } | ForEach-Object {
   $hash = (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
   "$hash  $($_.Name)" | Set-Content ($_.FullName + '.sha256') -Encoding utf8NoBOM
 }

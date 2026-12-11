@@ -1,5 +1,5 @@
 param(
-  [ValidateSet('win-x64','win-arm64','linux-x64','linux-arm64')][string]$Runtime = 'win-x64',
+  [ValidateSet('win-x64','win-arm64','linux-x64','linux-arm64','osx-x64','osx-arm64')][string]$Runtime = 'win-x64',
   [switch]$SelfContained,
   [switch]$Aot,
   [string]$Version = ''
@@ -25,8 +25,10 @@ else {
 & dotnet @publishArgs
 if ($LASTEXITCODE -ne 0) { throw "Desktop publish failed for $Runtime ($mode)." }
 Copy-Item (Join-Path $root 'THIRD-PARTY-NOTICES.md') $output
+Copy-Item (Join-Path $root 'LICENSE') $output
+Copy-Item (Join-Path $root 'COPYING') $output
 New-Item -ItemType Directory -Force (Join-Path $output 'licenses') | Out-Null
 Copy-Item (Join-Path $root 'licenses/AtomUI-LICENSE.txt') (Join-Path $output 'licenses')
 Set-Content -LiteralPath (Join-Path $output 'host/shutdown-supported') -Value '1' -Encoding ascii
 Write-Host "Published: $output"
-Write-Host "Run the package on the target OS; Linux NativeAOT must be published on Linux."
+Write-Host "Run the package on the target OS; Linux and macOS NativeAOT must be published on the matching OS."

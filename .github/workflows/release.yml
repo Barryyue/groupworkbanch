@@ -33,8 +33,14 @@ jobs:
         include:
           - os: windows-latest
             runtime: win-x64
+          # One linux-x64 build feeds the deb, rpm, pacman and portable tarball packages.
           - os: ubuntu-24.04
             runtime: linux-x64
+          # macos-latest is Apple Silicon; macos-15-intel is the last x86_64 image GitHub hosts.
+          - os: macos-latest
+            runtime: osx-arm64
+          - os: macos-15-intel
+            runtime: osx-x64
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -49,6 +55,14 @@ jobs:
             choco install innosetup --yes --no-progress
             if ($LASTEXITCODE -ne 0) { throw 'Inno Setup installation failed.' }
           }
+      - name: Install Linux packaging tools
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          sudo apt-get update
+          # rpmbuild builds the Fedora/RHEL package, zstd compresses the Arch package and
+          # libarchive-tools supplies the bsdtar that writes its .MTREE index.
+          sudo apt-get install -y --no-install-recommends rpm zstd libarchive-tools
       - name: Warm up and build
         shell: pwsh
         run: |
