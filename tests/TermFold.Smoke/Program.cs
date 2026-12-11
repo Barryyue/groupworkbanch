@@ -117,7 +117,7 @@ static async Task<int> SmokeAsync(string[] args)
     var temp = Path.Combine(Path.GetTempPath(), "workbench-smoke-" + Guid.NewGuid().ToString("N"));
     Directory.CreateDirectory(temp);
     var cwd = Path.Combine(temp, "cwd with spaces"); Directory.CreateDirectory(cwd);
-    var options = new SessionClientOptions { HostExecutablePath = host, PipeName = "workbench-smoke-" + Guid.NewGuid().ToString("N"), LogPath = Path.Combine(temp, "host.log"), StatePath = Path.Combine(temp, "state.json") };
+    var options = new SessionClientOptions { HostExecutablePath = host, PipeName = SmokePipes.New("smoke"), LogPath = Path.Combine(temp, "host.log"), StatePath = Path.Combine(temp, "state.json") };
     using var client = new SessionClient(options);
     IPtyConnection? current = null;
     Recorder? recording = null;
@@ -273,7 +273,7 @@ static async Task<int> SmokeAsync(string[] args)
         Check(true, "shutdown without running host is idempotent");
         var quietState = Path.Combine(temp, "quiet-state.json");
         var quietLog = Path.Combine(temp, "quiet.log");
-        using (var quiet = new SessionClient(options with { PipeName = options.PipeName + "-quiet", StatePath = quietState, LogPath = quietLog, ReplayEnabled = false, LogEnabled = false }))
+        using (var quiet = new SessionClient(options with { PipeName = SmokePipes.New("quiet"), StatePath = quietState, LogPath = quietLog, ReplayEnabled = false, LogEnabled = false }))
         {
             await quiet.EnsureHostAsync(); hostPids.Add(quiet.HostProcessId!.Value);
             var quietSession = await quiet.CreateAsync(spec with { Id = "quiet" });
@@ -390,6 +390,14 @@ static async Task CheckProtocolAsync()
     using var truncatedReader = Wire.Reader(truncated);
     try { await Wire.ReadAsync(truncatedReader, default); throw new Exception("Truncated protocol line accepted"); }
     catch (EndOfStreamException) { Check(true, "incomplete protocol messages report EOF"); }
+    // Unix pipes are unix domain sockets, so an oversized name has to be shortened before either
+    // side connects; otherwise .NET throws deep inside NamedPipeServerStream.
+    var longName = new string('n', 200);
+    var fitted = Wire.FitPipeName(longName);
+    Check(OperatingSystem.IsWindows()
+            ? fitted == longName
+            : fitted.Length <= 104 - Path.Combine(Path.GetTempPath(), "CoreFxPipe_").Length && fitted == Wire.FitPipeName(longName) && fitted != longName,
+        "oversized pipe names are shortened deterministically for unix sockets");
 }
 static Task Send(IPtyConnection connection, string text) => connection.WriterStream.WriteAsync(Encoding.UTF8.GetBytes(text + "\r")).AsTask();
 static async Task ExpectError(Func<Task> action, string message)

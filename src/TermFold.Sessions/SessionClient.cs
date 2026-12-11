@@ -23,10 +23,16 @@ public sealed class SessionException(string message) : IOException(message);
 public sealed class SessionClient : IDisposable
 {
     private readonly SessionClientOptions _options;
+    private readonly string _pipeName;
     private readonly SemaphoreSlim _startup = new(1);
     private bool _disposed;
     public int? HostProcessId { get; private set; }
-    public SessionClient(SessionClientOptions? options = null) => _options = options ?? new();
+    public SessionClient(SessionClientOptions? options = null)
+    {
+        _options = options ?? new();
+        // Both the connect calls and the host launch have to agree on the same, platform-safe name.
+        _pipeName = Wire.FitPipeName(_options.PipeName);
+    }
 
     public async Task EnsureHostAsync(CancellationToken cancellationToken = default)
     {
@@ -45,9 +51,9 @@ public sealed class SessionClient : IDisposable
                 WorkingDirectory = Path.GetDirectoryName(executable)!, UseShellExecute = false, CreateNoWindow = true
             };
             if (executable.EndsWith(".dll", StringComparison.OrdinalIgnoreCase)) start.ArgumentList.Add(executable);
-            start.ArgumentList.Add("--pipe"); start.ArgumentList.Add(_options.PipeName);
+            start.ArgumentList.Add("--pipe"); start.ArgumentList.Add(_pipeName);
             start.ArgumentList.Add("--log"); start.ArgumentList.Add(_options.LogPath);
-            start.ArgumentList.Add("--state"); start.ArgumentList.Add(_options.StatePath ?? Wire.DefaultStatePath(_options.PipeName));
+            start.ArgumentList.Add("--state"); start.ArgumentList.Add(_options.StatePath ?? Wire.DefaultStatePath(_pipeName));
             start.ArgumentList.Add("--replay-enabled"); start.ArgumentList.Add(_options.ReplayEnabled.ToString());
             start.ArgumentList.Add("--log-enabled"); start.ArgumentList.Add(_options.LogEnabled.ToString());
             using var process = Process.Start(start) ?? throw new IOException("Host process did not start");
@@ -157,7 +163,7 @@ public sealed class SessionClient : IDisposable
         catch { pipe.Dispose(); throw; }
     }
 
-    private NamedPipeClientStream NewPipe() => new(".", _options.PipeName, PipeDirection.InOut, PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
+    private NamedPipeClientStream NewPipe() => new(".", _pipeName, PipeDirection.InOut, PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
     /// <summary>
     /// Read-only calls retry once on a reset connection: the host replaces its listener for every accepted
     /// connection, and on Unix a connect can land in the short window where the previous socket is being

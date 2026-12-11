@@ -95,6 +95,19 @@ public static class Wire
     };
     public static string DefaultPipeName { get; } = "termfold-v1-" + Convert.ToHexString(SHA256.HashData(
         Encoding.UTF8.GetBytes(System.Environment.UserDomainName + "\\" + System.Environment.UserName)))[..20];
+
+    /// <summary>
+    /// Unix pipes are unix domain sockets under the temp directory and that path is limited to 104
+    /// characters. A long custom name (or a long TMPDIR) would otherwise fail deep inside .NET, so an
+    /// oversized name is replaced by a short, stable hash before either side uses it.
+    /// </summary>
+    public static string FitPipeName(string name)
+    {
+        if (OperatingSystem.IsWindows() || string.IsNullOrEmpty(name)) return name;
+        var budget = 104 - Path.Combine(Path.GetTempPath(), "CoreFxPipe_").Length;
+        if (name.Length <= budget) return name;
+        return "tf-" + Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(name)))[..20].ToLowerInvariant();
+    }
     public static string DefaultDataDirectory => Path.GetFullPath(System.Environment.GetEnvironmentVariable("TERMFOLD_DATA")
         is { Length: > 0 } custom ? custom : Path.Combine(System.Environment.GetFolderPath(
         System.Environment.SpecialFolder.LocalApplicationData), "TermFold"));

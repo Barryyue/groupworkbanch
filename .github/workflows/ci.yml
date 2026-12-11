@@ -102,7 +102,12 @@ jobs:
               pacman -Syu --noconfirm --needed git curl ca-certificates tar gzip icu openssl
               ;;
             fedora | almalinux)
-              dnf install -y --setopt=install_weak_deps=False git curl ca-certificates tar gzip libicu openssl-libs
+              # Minimal RHEL-family images ship curl-minimal, which conflicts with the full curl
+              # package, so only ask for curl when the command is missing.
+              if ! command -v curl >/dev/null 2>&1; then
+                dnf install -y --setopt=install_weak_deps=False curl-minimal || dnf install -y --allowerasing curl
+              fi
+              dnf install -y --setopt=install_weak_deps=False git ca-certificates tar gzip libicu openssl-libs
               ;;
             debian)
               export DEBIAN_FRONTEND=noninteractive

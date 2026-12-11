@@ -14,7 +14,7 @@ internal static class ReconnectVerification
 
     private static async Task ScenarioAsync(Action<bool, string> check, bool gap, bool replacement)
     {
-        var name = "termfold-reconnect-test-" + Guid.NewGuid().ToString("N");
+        var name = SmokePipes.New("rx");
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(15));
         var token = deadline.Token;
         var launch = new LaunchSpec { Id = "fixture" };
