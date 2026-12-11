@@ -24,7 +24,7 @@ internal static class LifecycleVerification
         await store.ImportAsync(mergePath, replace: true);
         check(store.LoadSettings().Theme == "dark", "replace import applies imported settings");
         store.SaveSettings(new());
-        check(defaults.BackdropMaterial == "acrylic", "backdrop material defaults to acrylic");
+        check(defaults.BackdropMaterial == "transparent", "backdrop material defaults to sharp transparency like Windows Terminal");
         store.SaveSettings(new() { BackdropMaterial = "mica" });
         check(new WorkbenchStore(store.DataDirectory).LoadSettings().BackdropMaterial == "mica", "backdrop material persists across reopen");
         var beforeBackdrop = JsonSerializer.Serialize(store.LoadSnapshot());

@@ -34,6 +34,12 @@ internal static class ShortcutMap
         new("session.rename", "重命名当前终端", Key.F2, KeyModifiers.None),
         new("workspace.rename", "重命名当前工作区", Key.F2, KeyModifiers.Shift),
         new("session.close", "关闭当前终端", Key.W, KeyModifiers.Control | KeyModifiers.Shift),
+        new("pane.duplicate", "复制当前终端（同目录同程序）", Key.D, KeyModifiers.Control | KeyModifiers.Shift),
+        new("pane.focus-previous", "回到上一个用过的窗格", Key.Left, KeyModifiers.Control | KeyModifiers.Alt),
+        new("terminal.scroll-top", "滚动到最早历史", Key.Home, KeyModifiers.Control | KeyModifiers.Shift),
+        new("terminal.scroll-bottom", "滚动到最新历史", Key.End, KeyModifiers.Control | KeyModifiers.Shift),
+        new("terminal.scroll-page-up", "向上翻一页", Key.PageUp, KeyModifiers.Control | KeyModifiers.Shift),
+        new("terminal.scroll-page-down", "向下翻一页", Key.PageDown, KeyModifiers.Control | KeyModifiers.Shift),
         new("palette.open", "命令面板", Key.P, KeyModifiers.Control | KeyModifiers.Shift),
         new("terminal.search", "搜索终端记录", Key.F, KeyModifiers.Control | KeyModifiers.Shift),
         new("folder.open", "在资源管理器中打开当前目录", Key.E, KeyModifiers.Control | KeyModifiers.Shift),
@@ -44,12 +50,12 @@ internal static class ShortcutMap
         new("terminal.zoom-in", "放大终端字号", Key.OemPlus, KeyModifiers.Control),
         new("terminal.zoom-out", "缩小终端字号", Key.OemMinus, KeyModifiers.Control),
         new("terminal.zoom-reset", "重置终端字号", Key.D0, KeyModifiers.Control),
-        new("window.opacity-up", "提高窗口不透明度", Key.Up, KeyModifiers.Control | KeyModifiers.Alt),
-        new("window.opacity-down", "降低窗口不透明度", Key.Down, KeyModifiers.Control | KeyModifiers.Alt),
-        new("window.opacity-reset", "恢复窗口不透明度", Key.D0, KeyModifiers.Control | KeyModifiers.Alt),
-        new("terminal.opacity-up", "提高终端背景不透明度", Key.OemPlus, KeyModifiers.Control | KeyModifiers.Alt),
-        new("terminal.opacity-down", "降低终端背景不透明度", Key.OemMinus, KeyModifiers.Control | KeyModifiers.Alt),
-        new("terminal.opacity-reset", "恢复终端背景不透明度", Key.D0, KeyModifiers.Control | KeyModifiers.Alt | KeyModifiers.Shift)
+        new("window.fullscreen", "切换全屏（Alt+Enter 同样可用）", Key.F11, KeyModifiers.None),
+        new("window.settings", "打开设置", Key.OemComma, KeyModifiers.Control),
+        new("window.material-cycle", "循环切换透明材质", Key.M, KeyModifiers.Control | KeyModifiers.Alt),
+        new("window.opacity-up", "提高窗口背景不透明度", Key.Up, KeyModifiers.Control | KeyModifiers.Alt),
+        new("window.opacity-down", "降低窗口背景不透明度", Key.Down, KeyModifiers.Control | KeyModifiers.Alt),
+        new("window.opacity-reset", "恢复窗口背景不透明度", Key.D0, KeyModifiers.Control | KeyModifiers.Alt)
     ];
 
     /// <summary>Resolves overrides on top of the defaults; unusable overrides fall back silently.</summary>

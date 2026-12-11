@@ -24,13 +24,14 @@ public sealed partial class MainWindow
         var shell = d.Select("新建终端默认 Shell", shellChoices, shellIndex < 0 ? 0 : shellIndex);
         var font = d.Text("终端字体",_settings.FontFamily);
         var size = d.Text("终端字号",_settings.FontSize.ToString(System.Globalization.CultureInfo.InvariantCulture));
+        var cursorBlink = d.Check("光标闪烁（关闭可减少约 1% 单核占用）", _settings.CursorBlink);
         var terminalBackground = d.Text("终端背景色",_settings.TerminalBackground,"theme 或 #RRGGBB");
-        var terminalOpacity = d.Text("终端背景不透明度 %",_settings.TerminalBackgroundOpacity.ToString(System.Globalization.CultureInfo.InvariantCulture),"0 为透明，100 为不透明");
+        var terminalOpacity = d.Text("背景不透明度 %（整个窗口）",_settings.TerminalBackgroundOpacity.ToString(System.Globalization.CultureInfo.InvariantCulture),"0 为全透明，100 为不透明；标题栏、侧栏、状态栏、分栏与终端共用");
         var backdropModes = new[] { "acrylic", "mica", "blur", "transparent", "off" };
         var backdrop = d.Select("窗口透明材质（不透明度 < 100% 时生效）",
-            new[] { "亚克力（Windows Terminal 风格）", "云母", "模糊", "纯透明", "关闭" },
+            new[] { "亚克力（模糊后方窗口）", "云母（Windows 11）", "模糊（仅高斯模糊）", "纯透明（清晰看到后方窗口，默认）", "关闭" },
             Math.Max(0, Array.IndexOf(backdropModes, _settings.BackdropMaterial)));
-        d.Note("亚克力/云母/模糊由 Windows 合成器绘制；系统不支持时按顺序回退到模糊、纯透明或面板底色。");
+        d.Note("材质由 DWM 绘制，模糊的是窗口后方真实内容（含其它窗口），与 Windows Terminal 一致：亚克力=模糊+着色，云母=Win11 系统云母（旧系统回退亚克力），模糊=只做高斯模糊，纯透明=完全不模糊、桌面与后方窗口清晰可见（Windows Terminal 的默认效果），关闭=整窗不透明。需开启系统“透明效果”，远程桌面和省电模式下会回退到面板底色。");
         var tray = d.Check("关闭窗口时收起到托盘",_settings.CloseToTray);
         var exitModes = new[] { "graceful", "always", "never" };
         var closeOnExit = d.Select("进程退出后", new[] { "正常退出关闭，错误退出保留", "总是关闭", "总是保留" }, Math.Max(0, Array.IndexOf(exitModes, _settings.CloseOnExit)));
@@ -63,11 +64,11 @@ public sealed partial class MainWindow
         var updatesButton = new Button { Content = "版本与更新渠道…", Classes = { "flat" } };
         updatesButton.Click += (_, _) => { d.Close(true); UpdatesClick(this, new RoutedEventArgs()); };
         d.Fields.Children.Add(updatesButton);
-        d.Note("工作区：Ctrl+Shift+T 新建，Ctrl+Tab 切换；Alt+Shift++ / - 分屏，Alt+方向键切换窗格，Alt+Shift+方向键调整大小。Ctrl+Alt+↑/↓ 调整窗口透明度，Ctrl+Alt+0 恢复。F2 重命名，Esc 关闭弹窗。");
+        d.Note("工作区：Ctrl+Shift+T 新建终端，Ctrl+Shift+D 复制当前终端，Ctrl+Shift+N 新建工作区，Ctrl+Tab 切换工作区；Alt+Shift++ / - 分屏，Alt+方向键切换窗格，Alt+Shift+方向键调整大小；F11 / Alt+Enter 全屏。透明度：Ctrl+Shift+滚轮 逐 1% 调整窗口背景不透明度（同 Windows Terminal），Ctrl+Alt+↑/↓ 每次 10%，Ctrl+Alt+0 恢复不透明；Ctrl+滚轮缩放字号。F2 重命名，Esc 关闭弹窗。");
         d.Actions(async () =>
         {
             if(!double.TryParse(size.Text,System.Globalization.NumberStyles.Float,System.Globalization.CultureInfo.InvariantCulture,out var value) || !double.IsFinite(value) || value < 9 || value > 32) { throw new ArgumentException("字号范围为 9–32。"); }
-            if(!double.TryParse(terminalOpacity.Text,System.Globalization.NumberStyles.Float,System.Globalization.CultureInfo.InvariantCulture,out var opacity) || !double.IsFinite(opacity) || opacity < 0 || opacity > 100) { throw new ArgumentException("终端背景不透明度范围为 0–100。"); }
+            if(!double.TryParse(terminalOpacity.Text,System.Globalization.NumberStyles.Float,System.Globalization.CultureInfo.InvariantCulture,out var opacity) || !double.IsFinite(opacity) || opacity < 0 || opacity > 100) { throw new ArgumentException("背景不透明度范围为 0–100。"); }
             var bg = (terminalBackground.Text ?? "theme").Trim();
             if(bg.Equals("theme",StringComparison.OrdinalIgnoreCase)) bg = "theme";
             if(bg != "theme" && !System.Text.RegularExpressions.Regex.IsMatch(bg,@"^#[0-9A-Fa-f]{6}$")) { throw new ArgumentException("终端背景色请使用 theme 或 #RRGGBB。"); }
@@ -80,6 +81,7 @@ public sealed partial class MainWindow
             updated.ColorTheme = AppThemeCatalog.Presets[Math.Clamp(colorTheme.SelectedIndex, 0, AppThemeCatalog.Presets.Count - 1)].Id;
             updated.DefaultShell = shellChoices[Math.Clamp(shell.SelectedIndex, 0, shellChoices.Length - 1)].ToLowerInvariant();
             updated.FontFamily = font.Text ?? "Cascadia Mono"; updated.FontSize = value;
+            updated.CursorBlink = cursorBlink.IsChecked == true;
             updated.TerminalBackground = bg; updated.TerminalBackgroundOpacity = opacity;
             updated.CloseToTray = tray.IsChecked == true; updated.ReplayEnabled = replay.IsChecked == true;
             updated.CloseOnExit = exitModes[Math.Clamp(closeOnExit.SelectedIndex, 0, 2)];
@@ -96,8 +98,9 @@ public sealed partial class MainWindow
             colorTheme.SelectedIndex = AppThemeCatalog.IndexOf(AppThemeCatalog.Default.Id);
             theme.SelectedIndex = 0;
             shell.SelectedIndex = Math.Max(0, Array.IndexOf(shellChoices, OperatingSystem.IsWindows() ? "PowerShell" : "bash"));
-            font.Text = "Cascadia Mono"; size.Text = "14";
-            terminalBackground.Text = "theme"; terminalOpacity.Text = "100"; backdrop.SelectedIndex = 0;
+            font.Text = "Cascadia Mono"; size.Text = "14"; cursorBlink.IsChecked = true;
+            terminalBackground.Text = "theme"; terminalOpacity.Text = "100";
+            backdrop.SelectedIndex = Math.Max(0, Array.IndexOf(backdropModes, "transparent"));
             tray.IsChecked = true; closeOnExit.SelectedIndex = 0; restore.SelectedIndex = 0;
             confirmClose.IsChecked = true; sidebarTerminals.IsChecked = false;
             replay.IsChecked = true; logging.IsChecked = false; proxy.Text = ""; env.Text = "";

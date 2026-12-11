@@ -32,7 +32,16 @@ public sealed class AppSettings
     public string DefaultShell { get; set; } = OperatingSystem.IsWindows() ? "powershell" : "bash";
     public double FontSize { get; set; } = 14;
     public string FontFamily { get; set; } = "Cascadia Mono";
+    /// <summary>
+    /// Terminal cursor blink. Off drops the terminal to a single repaint per output, which measured about
+    /// 1% of one core lower idle CPU on a 1440x900 window.
+    /// </summary>
+    public bool CursorBlink { get; set; } = true;
     public string TerminalBackground { get; set; } = "theme";
+    /// <summary>
+    /// Background opacity (0-100) shared by every surface: title bar, sidebar, status bar, splitters and the
+    /// terminals. The property name predates the whole-window effect and is kept for existing settings files.
+    /// </summary>
     public double TerminalBackgroundOpacity { get; set; } = 100;
     public bool CloseToTray { get; set; } = true;
     public string CloseOnExit { get; set; } = "graceful";
@@ -44,8 +53,12 @@ public sealed class AppSettings
     public bool SidebarCollapsed { get; set; }
     /// <summary>Width of the left dock in device-independent pixels.</summary>
     public double SidebarWidth { get; set; } = 248;
-    /// <summary>Windows backdrop used when the terminal background is translucent: acrylic, mica, blur, transparent or off.</summary>
-    public string BackdropMaterial { get; set; } = "acrylic";
+    /// <summary>
+    /// Window material used when the background opacity is below 100%: acrylic, mica, blur, transparent or
+    /// off. "transparent" is the default because it matches Windows Terminal's default (useAcrylic = false):
+    /// the desktop and the windows behind stay sharp instead of turning into a blurred haze.
+    /// </summary>
+    public string BackdropMaterial { get; set; } = "transparent";
     /// <summary>Command id → key gesture overrides. Empty keeps the built-in defaults.</summary>
     public Dictionary<string, string> Shortcuts { get; set; } = new(StringComparer.Ordinal);
     public bool ReplayEnabled { get; set; } = true;
@@ -85,6 +98,11 @@ public sealed class SavedLayout
     public string? SecondarySessionId { get; set; }
     public PaneNode? Panes { get; set; }
     public Dictionary<string, WorkspacePaneState> Workspaces { get; set; } = new(StringComparer.Ordinal);
+    /// <summary>
+    /// Terminal marker colours keyed by session id. Empty (or missing) means "follow the tool preset", so a
+    /// terminal keeps its tool colour until the user picks one explicitly.
+    /// </summary>
+    public Dictionary<string, string> SessionColors { get; set; } = new(StringComparer.Ordinal);
 }
 
 public sealed class ProjectLaunchPlan

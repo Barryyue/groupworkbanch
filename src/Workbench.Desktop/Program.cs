@@ -16,6 +16,8 @@ namespace Workbench.Desktop;
 internal static class Program
 {
     public static readonly string DataDirectory = ResolveDataDirectory();
+    /// <summary>Process-lifetime stopwatch used by the boot phase log lines.</summary>
+    internal static readonly System.Diagnostics.Stopwatch BootWatch = System.Diagnostics.Stopwatch.StartNew();
 
     public static bool VerifyMode { get; private set; }
     [STAThread]
@@ -31,6 +33,7 @@ internal static class Program
         Directory.CreateDirectory(DataDirectory);
         Log.Logger = new LoggerConfiguration().WriteTo.File(Path.Combine(DataDirectory, "logs", "desktop-.log"),
             rollingInterval: RollingInterval.Day, retainedFileCountLimit: 7).CreateLogger();
+
         try { BuildAvaloniaApp().StartWithClassicDesktopLifetime(args); }
         catch (Exception ex) { Log.Fatal(ex, "Desktop crashed"); throw; }
         finally { Log.CloseAndFlush(); }
@@ -145,14 +148,42 @@ internal static class Program
         && string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("ATOMUI_WINDOWING_PLATFORM"))
             ? AtomUIWindowingPlatform.X11 : AtomUIWindowingPlatform.Auto;
 
-    public static AppBuilder BuildAvaloniaApp() => AppBuilder.Configure<App>()
-        .UseAtomUIPlatformDetect(WindowingPlatform).WithAtomUIDefaultOptions()
-        .UseAtomUI(builder =>
+    /// <summary>The backdrop material the window was created with; the initial transparency hint is built from it.</summary>
+    internal static string StartupBackdropMaterial { get; private set; } = "acrylic";
+
+    public static AppBuilder BuildAvaloniaApp()
+    {
+        var builder = AppBuilder.Configure<App>()
+            .UseAtomUIPlatformDetect(WindowingPlatform).WithAtomUIDefaultOptions()
+            .UseAtomUI(builder =>
+            {
+                builder.WithApplicationId("TermFold");
+                builder.UseDesktopControls();
+                builder.UseAntDesign(ant => ant.WithDefaultTheme(AntDesignThemes.DaybreakBlue).AddDesktopControls());
+                builder.WithInitialDesignLanguage<AntDesignLanguage>();
+                builder.UseMainWindow(_ => Task.FromResult<Avalonia.Controls.Window>(new MainWindow()));
+            }).LogToTrace();
+
+        if (!OperatingSystem.IsWindows()) return builder;
+
+        try { StartupBackdropMaterial = new WorkbenchStore(DataDirectory).LoadSettings().BackdropMaterial; }
+        catch (Exception ex) { Log.Warning(ex, "Settings unavailable while choosing the initial backdrop"); }
+
+        // AtomUI puts RedirectionSurface first for jitter-free live resize, but under it Avalonia
+        // cannot provide AcrylicBlur/Mica and "Transparent" degrades to DwmEnableBlurBehindWindow,
+        // so the translucent terminal never showed the desktop. The composition mode is fixed for
+        // the process lifetime, so to let translucency be switched live without a restart we always
+        // start with WinUIComposition and accept its live-resize edge lag (as Windows Terminal does).
+        // This later With() replaces AtomUI's options; its render pacing then stays out of the way.
+        return builder.With(new Win32PlatformOptions
         {
-            builder.WithApplicationId("TermFold");
-            builder.UseDesktopControls();
-            builder.UseAntDesign(ant => ant.WithDefaultTheme(AntDesignThemes.DaybreakBlue).AddDesktopControls());
-            builder.WithInitialDesignLanguage<AntDesignLanguage>();
-            builder.UseMainWindow(_ => Task.FromResult<Avalonia.Controls.Window>(new MainWindow()));
-        }).LogToTrace();
+            RenderingMode = [Win32RenderingMode.AngleEgl, Win32RenderingMode.Software],
+            CompositionMode =
+            [
+                Win32CompositionMode.WinUIComposition,
+                Win32CompositionMode.DirectComposition,
+                Win32CompositionMode.RedirectionSurface
+            ]
+        });
+    }
 }

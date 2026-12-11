@@ -40,7 +40,16 @@ public sealed partial class MainWindow : Window
     private readonly HashSet<string> _collapsedProjectIds = new(StringComparer.Ordinal);
     private readonly HashSet<string> _collapsedWorkspaceIds = new(StringComparer.Ordinal);
     private CancellationTokenSource? _noticeDismissal;
-    private bool _backdropChecked;
+    private string _backdropSignature = "";
+    private AppThemePalette? _palette;
+    private readonly DispatcherTimer _settingsSaveTimer = new() { Interval = TimeSpan.FromMilliseconds(700) };
+    private readonly DispatcherTimer _atomUiThemeTimer = new() { Interval = TimeSpan.FromMilliseconds(400) };
+    private (bool Dark, AppThemePalette Palette)? _pendingAtomUiTheme;
+    private bool _settingsSavePending;
+    /// <summary>Most recently used panes, newest first, for Windows Terminal's ctrl+alt+left.</summary>
+    private readonly List<string> _paneMru = [];
+    private bool _opacityApplyScheduled;
+    private string _surfaceHintMaterial = "";
     private Dictionary<string, (Key Key, KeyModifiers Modifiers)> _shortcuts = ShortcutMap.Resolve(null);
     private bool _quitting, _hostConnected;
     private DateTimeOffset _lastHostRetry;
@@ -52,24 +61,38 @@ public sealed partial class MainWindow : Window
 
     public MainWindow()
     {
-        // Transparency must be requested before the native window exists; changing the hint later
-        // is ignored by the Win32 backend (this was why the acrylic setting appeared to do nothing).
-        TransparencyLevelHint =
-        [
-            WindowTransparencyLevel.AcrylicBlur, WindowTransparencyLevel.Mica,
-            WindowTransparencyLevel.Blur, WindowTransparencyLevel.Transparent
-        ];
+
+        // Request transparency before the native window exists, led by the material the user picked.
+        // Program starts the WinUI compositor on Windows, so AcrylicBlur/Mica are available.
+        TransparencyLevelHint = TransparencyHintFor(Program.StartupBackdropMaterial);
         TransparencyBackgroundFallback = Brushes.Black;
         Background = Brushes.Transparent;
         AvaloniaXamlLoader.Load(this);
-        Opened += async (_, _) => await InitializeAsync();
+
+        Opened += async (_, _) =>
+        {
+            Log.Information("Boot: window shown at {Ms}ms", Program.BootWatch.ElapsedMilliseconds);
+            await InitializeAsync();
+        };
         Closing += OnClosing;
         AddHandler(KeyDownEvent, OnKeyDown, RoutingStrategies.Tunnel);
-        // DWM can drop the accent policy after a state change; reapply it while translucent.
+        // Windows Terminal parity: Ctrl+Shift+wheel steps the background opacity, Ctrl+wheel zooms.
+        AddHandler(PointerWheelChangedEvent, OnPointerWheel, RoutingStrategies.Tunnel);
+        // DWM can drop the accent policy after a state change, and Avalonia publishes the material it
+        // actually managed to create asynchronously. Both paths re-evaluate the backdrop, so the Win32
+        // accent never stays layered on top of a material the compositor already drew itself.
         PropertyChanged += (_, args) =>
         {
-            if (args.Property == WindowStateProperty)
-                Avalonia.Threading.Dispatcher.UIThread.Post(() => ApplyWindowsBackdrop(_settings.TerminalBackgroundOpacity < 99.5), Avalonia.Threading.DispatcherPriority.Background);
+            if (args.Property == WindowStateProperty || args.Property == ActualTransparencyLevelProperty)
+                Avalonia.Threading.Dispatcher.UIThread.Post(ApplyWindowsBackdrop, Avalonia.Threading.DispatcherPriority.Background);
+        };
+        _settingsSaveTimer.Tick += (_, _) => FlushPendingSettings();
+        _atomUiThemeTimer.Tick += (_, _) =>
+        {
+            _atomUiThemeTimer.Stop();
+            if (_pendingAtomUiTheme is not { } pending) return;
+            _pendingAtomUiTheme = null;
+            _ = ApplyAtomUiThemeAsync(pending.Dark, pending.Palette);
         };
         _timer.Tick += async (_, _) => { try { await RefreshAsync(); } catch (Exception ex) { Log.Error(ex, "refresh tick failed"); } };
         _gitTimer.Tick += async (_, _) => { try { await RefreshGitStatusAsync(); } catch (Exception ex) { Log.Error(ex, "git tick failed"); } };
@@ -78,8 +101,13 @@ public sealed partial class MainWindow : Window
     {
         try
         {
+            // The host handshake is I/O bound: start it before the theme work so the ~300 ms spawn overlaps
+            // with settings, palette and the first frame instead of sitting behind them.
+            var hostHandshake = _client.EnsureHostAsync();
             _projects = _store.LoadProjects().ToList(); _tools = _store.LoadTools().ToList();
-            _settings = _store.LoadSettings(); _layout = _store.LoadLayout(); RefreshShortcuts(); ApplySidebarState(); await ApplyThemeAsync();
+            _settings = _store.LoadSettings(); _layout = _store.LoadLayout(); RefreshShortcuts(); ApplySidebarState();
+            await ApplyThemeAsync(deferAtomUiTheme: true);
+
             if (_projects.Count == 0)
             {
                 var project = new ProjectProfile { Id = Guid.NewGuid().ToString("N"), Name = Path.GetFileName(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)), Directory = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile) };
@@ -90,8 +118,9 @@ public sealed partial class MainWindow : Window
             _timer.Start();
             _gitTimer.Start();
             _ = RefreshGitStatusAsync(force: true);
-            await _client.EnsureHostAsync();
+            await hostHandshake;
             _hostConnected = true;
+
             if (!Program.VerifyMode)
             {
                 _sessions = (await _client.ListAsync()).ToList();
@@ -99,7 +128,10 @@ public sealed partial class MainWindow : Window
                 RestoreWorkspaceSnapshot(_layout.SelectedProjectId!);
                 if (WorkspaceLayout.Current(_layout) is null) await CreateShellAsync();
             }
-            await RefreshAsync();
+            await RefreshAsync(skipGit: true);
+            Log.Information("Boot: ready (host + first refresh) at {Ms}ms", Program.BootWatch.ElapsedMilliseconds);
+            // Git status spawns processes; it decorates the status bar and must not delay the first frame.
+            Avalonia.Threading.Dispatcher.UIThread.Post(() => _ = RefreshGitStatusAsync(force: true), Avalonia.Threading.DispatcherPriority.Background);
             if(Program.VerifyMode) { await RunVerificationAsync(); }
             else await CheckHostVersionAsync();
             await CheckForUpdatesAsync();
@@ -110,7 +142,7 @@ public sealed partial class MainWindow : Window
             ShowError(ex); RenderNavigation();
         }
     }
-    private async Task RefreshAsync()
+    private async Task RefreshAsync(bool skipGit = false)
     {
         if (_quitting) { return; }
         var updateHostWhenIdle = false;
@@ -163,7 +195,7 @@ public sealed partial class MainWindow : Window
                     && _reportedConnectionErrors.Add(id))
                     Notice($"终端输出连接已中断：{error.Message}。可关闭后重新打开窗格以读取现有回放，或重启会话。", true);
             }
-            await RefreshGitStatusAsync();
+            if (!skipGit) await RefreshGitStatusAsync();
             C<TextBlock>("HostStatus").Text = $"● LOCAL HOST · {_sessions.Count(s => s.State == "running")} 个运行中";
         }
         catch(Exception ex)
@@ -332,6 +364,7 @@ public sealed partial class MainWindow : Window
         if (_terminals.TryGetValue(session.Id, out var existing)) { return existing; }
         var term = new TerminalControl { FontFamily = new FontFamily(_settings.FontFamily), FontSize = _settings.FontSize,
             Background = TerminalBackgroundBrush(), Foreground = ResourceBrush("Ink"), ShortcutMode = Iciclecreek.Terminal.ShortcutMode.Terminal,
+            CursorBlink = _settings.CursorBlink,
             Margin = new Thickness(5), HorizontalAlignment = HorizontalAlignment.Stretch, VerticalAlignment = VerticalAlignment.Stretch };
 
         term.ProcessExited += (_, _) =>
@@ -356,16 +389,33 @@ public sealed partial class MainWindow : Window
         return term;
     }
     private IBrush ResourceBrush(string key) => (IBrush)Application.Current!.Resources[key]!;
+    /// <summary>
+    /// The single opacity that drives every surface: title bar, sidebar, status bar, splitters, panes and
+    /// the terminals. It used to reach the terminal only, which left one translucent rectangle in the
+    /// middle of an opaque window.
+    /// </summary>
+    private double SurfaceOpacity => double.IsFinite(_settings.TerminalBackgroundOpacity)
+        ? Math.Clamp(_settings.TerminalBackgroundOpacity, 0, 100) / 100d : 1d;
+    /// <summary>"off" keeps the opaque look, so a stale opacity value cannot leave half-transparent panels.</summary>
+    private bool MaterialActive => _settings.BackdropMaterial != "off";
+    private double SurfaceAlpha => MaterialActive ? SurfaceOpacity : 1d;
+    /// <summary>True when the desktop has to be visible through the window.</summary>
+    private bool Translucent => MaterialActive && SurfaceAlpha < 0.995;
+    private AppThemePalette Palette => _palette ??= AppThemeCatalog.Resolve(_settings.ColorTheme, _settings.Theme != "light");
+    private static SolidColorBrush Tinted(string hex, double alpha)
+    {
+        var color = Color.Parse(hex);
+        return new SolidColorBrush(Color.FromArgb((byte)Math.Round(Math.Clamp(alpha, 0, 1) * 255), color.R, color.G, color.B));
+    }
     private IBrush TerminalBackgroundBrush()
     {
-        var opacity = double.IsFinite(_settings.TerminalBackgroundOpacity) ? Math.Clamp(_settings.TerminalBackgroundOpacity, 0, 100) / 100d : 1d;
         var value = _settings.TerminalBackground;
         // "theme" used to return the opaque Canvas brush, so the opacity slider did nothing in the default mode.
         var color = string.IsNullOrWhiteSpace(value) || value.Equals("theme", StringComparison.OrdinalIgnoreCase)
             || !System.Text.RegularExpressions.Regex.IsMatch(value, @"^#[0-9A-Fa-f]{6}$")
-                ? (ResourceBrush("Canvas") as ISolidColorBrush)?.Color ?? Colors.Transparent
+                ? Color.Parse(Palette.Canvas)
                 : Color.Parse(value);
-        return new SolidColorBrush(Color.FromArgb((byte)Math.Round(opacity * 255), color.R, color.G, color.B));
+        return new SolidColorBrush(Color.FromArgb((byte)Math.Round(SurfaceAlpha * 255), color.R, color.G, color.B));
     }
     private void SaveWorkspaceSnapshot() => WorkspaceLayout.Capture(_layout);
     private void RestoreWorkspaceSnapshot(string projectId)
@@ -555,6 +605,47 @@ public sealed partial class MainWindow : Window
         }
         finally { _createLock.Release(); }
     }
+    /// <summary>
+    /// Windows Terminal's duplicateTab, adapted to panes: a new pane of the current workspace that repeats
+    /// the focused pane's executable, arguments, directory and explicit environment overrides.
+    /// </summary>
+    private async Task DuplicateSessionAsync()
+    {
+        if (Session is not { } source || Project is not { } project) return;
+        await _createLock.WaitAsync();
+        try
+        {
+            NormalizePanes();
+            var activeId = source.Id;
+            var panes = _layout.Panes;
+            SaveWorkspaceSnapshot();
+            var owningWorkspace = WorkspaceLayout.Current(_layout);
+            var clone = await _client.CreateAsync(new LaunchSpec
+            {
+                Name = source.Name, ProjectId = source.ProjectId, Executable = source.Executable,
+                Arguments = source.Launch.Arguments.ToList(), WorkingDirectory = source.WorkingDirectory,
+                Environment = new Dictionary<string, string>(source.Launch.Environment)
+            });
+            // Always attach the clone: a split inside the current workspace, or a new workspace when the
+            // layout had none, so the shortcut can never leave an orphan session behind.
+            if (owningWorkspace is null) BeginWorkspace(project.Id, clone.Id, clone.Name);
+            else
+            {
+                WorkspaceLayout.Select(_layout, owningWorkspace, project.Id);
+                _layout.Panes = PaneLayout.Split(panes, activeId, clone.Id, "vertical");
+                _layout.SplitOrientation = "vertical";
+            }
+            _layout.SelectedProjectId = project.Id; _layout.SelectedSessionId = clone.Id;
+            _sessions = (await _client.ListAsync()).ToList(); NormalizePanes();
+            Log.Information("Duplicated pane {Source} as {Clone} in {Directory}", source.Id, clone.Id, clone.WorkingDirectory);
+            SaveLayout(); RenderNavigation(); await RenderWorkspaceAsync();
+            // A focus event from the pane that was focused before the re-render can write the selection back;
+            // re-assert the clone once the new layout exists, then move focus into it.
+            _layout.SelectedSessionId = clone.Id; SaveLayout(); UpdatePaneHighlights(); FocusActiveTerminal();
+            await RefreshGitStatusAsync(force: true);
+        }
+        finally { _createLock.Release(); }
+    }
     private async void NewToolClick(object? sender, RoutedEventArgs e) => await Guard(NewToolSessionAsync);
     private async Task NewToolSessionAsync()
     {
@@ -674,65 +765,99 @@ public sealed partial class MainWindow : Window
         _store.SaveSettings(updated); _settings = updated; RefreshShortcuts(); await ApplyThemeAsync();
     });
     /// <summary>
-    /// Applies only the terminal surface and backdrop; used by the live opacity shortcuts so they do not
-    /// re-run the AtomUI theme manager (colors, fonts and pane borders stay on the full path).
+    /// Derives every palette brush from the shared alpha, so the title bar, sidebar, splitters, status bar
+    /// and panes become translucent together with the terminal instead of only the terminal area. Dialogs
+    /// keep an opaque shell or their border and shadow would float on a see-through card. The live opacity
+    /// shortcuts call this instead of the theme path, which must not re-run the AtomUI theme manager.
     /// </summary>
-    private void ApplyTerminalSurface(bool translucent)
+    private void ApplySurfaceAppearance()
     {
-        if (translucent && OperatingSystem.IsWindows() && _settings.BackdropMaterial != "off")
+        var palette = Palette;
+        var alpha = SurfaceAlpha;
+        var translucent = Translucent;
+        // The chrome keeps a little more body than the terminal: without it a fully translucent window reads
+        // as one flat haze with no hierarchy between title bar, sidebar and the terminal it surrounds. The
+        // curve is zero at 0% and 100%, so the ends stay uniform.
+        var chrome = alpha >= 0.995 ? 1d : Math.Clamp(alpha + (1 - alpha) * alpha * 0.35, 0, 1);
+        var resources = Application.Current!.Resources;
+        resources["Canvas"] = Tinted(palette.Canvas, chrome);
+        resources["Surface"] = Tinted(palette.Surface, chrome);
+        resources["Raised"] = Tinted(palette.Raised, chrome);
+        // Hairlines carry pane borders and splitters, so they keep most of their weight on any wallpaper.
+        resources["Line"] = Tinted(palette.Line, Math.Max(chrome, 0.55));
+        resources["Ink"] = Tinted(palette.Ink, 1);
+        resources["Muted"] = Tinted(palette.Muted, 1);
+        resources["Accent"] = Tinted(palette.Accent, 1);
+        resources["DialogSurface"] = Tinted(palette.Surface, 1);
+        // The pane frame carries the terminal tint. It used to be fully clear, which left the 5 px gap around
+        // the terminal and the whole pane header sitting on the bare desktop - the title became unreadable.
+        // The terminal control then paints a clear background, so the pane keeps exactly one tint layer.
+        resources["TerminalSurface"] = translucent ? TerminalBackgroundBrush() : Tinted(palette.Surface, 1);
+
+        TransparencyBackgroundFallback = Tinted(palette.Canvas, 1);
+        Background = translucent ? Brushes.Transparent : resources["Canvas"] as IBrush;
+        // The hint is process-lifetime independent under the WinUI compositor, but re-setting it on every
+        // opacity tick would rebuild the material; only a material change needs it.
+        if (_surfaceHintMaterial != _settings.BackdropMaterial)
         {
-            TransparencyBackgroundFallback = ResourceBrush("Canvas");
-            Background = Brushes.Transparent;
-            Application.Current!.Resources["TerminalSurface"] = Brushes.Transparent;
-            Avalonia.Threading.Dispatcher.UIThread.Post(() =>
-            {
-                ApplyWindowsBackdrop(translucent: true);
-                if (_backdropChecked) return;
-                _backdropChecked = true;
-                var actual = TopLevel.GetTopLevel(this)?.ActualTransparencyLevel;
-                Log.Information("Backdrop requested {Requested}, actual {Actual}", _settings.BackdropMaterial, actual);
-            }, Avalonia.Threading.DispatcherPriority.Background);
+            _surfaceHintMaterial = _settings.BackdropMaterial;
+            TransparencyLevelHint = TransparencyHintFor(_settings.BackdropMaterial);
         }
-        else
-        {
-            TransparencyBackgroundFallback = ResourceBrush("Canvas");
-            Background = ResourceBrush("Canvas");
-            Application.Current!.Resources["TerminalSurface"] = ResourceBrush("Surface");
-            Avalonia.Threading.Dispatcher.UIThread.Post(() => ApplyWindowsBackdrop(translucent: false), Avalonia.Threading.DispatcherPriority.Background);
-        }
+        Avalonia.Threading.Dispatcher.UIThread.Post(ApplyWindowsBackdrop, Avalonia.Threading.DispatcherPriority.Background);
+
         foreach (var terminal in _terminals.Values)
         {
-            terminal.Background = TerminalBackgroundBrush();
+            // Only what depends on the opacity: re-assigning the font made every wheel notch relayout the
+            // whole terminal buffer. While translucent the pane frame under the terminal already carries the
+            // tint, so the terminal itself stays clear instead of stacking a second layer.
+            terminal.Background = translucent ? Brushes.Transparent : TerminalBackgroundBrush();
             terminal.Foreground = ResourceBrush("Ink");
-            terminal.FontFamily = new FontFamily(_settings.FontFamily);
-            terminal.FontSize = _settings.FontSize;
+            terminal.CursorBlink = _settings.CursorBlink;
         }
         UpdatePaneHighlights();
     }
 
-    private async Task ApplyThemeAsync()
+    /// <summary>
+    /// Applies the palette (cheap, drives everything the user sees) and, unless the caller defers it, the
+    /// AtomUI control theme catalog. Building that catalog costs a few hundred milliseconds, so start-up
+    /// paints first and rebuilds it once the window is up.
+    /// </summary>
+    private async Task ApplyThemeAsync(bool deferAtomUiTheme = false)
     {
         var dark = _settings.Theme != "light";
         var palette = AppThemeCatalog.Resolve(_settings.ColorTheme, dark);
+        _palette = palette;
         Application.Current!.RequestedThemeVariant = dark ? ThemeVariant.Dark : ThemeVariant.Light;
-        var colors = new[]{palette.Canvas,palette.Surface,palette.Raised,palette.Line,palette.Ink,palette.Muted,palette.Accent};
-        var keys = new[]{"Canvas","Surface","Raised","Line","Ink","Muted","Accent"};
-        for(var i=0;i<keys.Length;i++) { Application.Current.Resources[keys[i]] = new SolidColorBrush(Color.Parse(colors[i])); }
-        ApplyTerminalSurface(_settings.TerminalBackgroundOpacity < 99.5);
+        ApplySurfaceAppearance();
 
+        if (deferAtomUiTheme)
+        {
+            // Not a dispatcher post: even a Background post can run before the first frame and block it for
+            // the few hundred milliseconds the catalog rebuild needs. One short timer guarantees the window is
+            // already on screen.
+            _pendingAtomUiTheme = (dark, palette);
+            _atomUiThemeTimer.Stop();
+            _atomUiThemeTimer.Start();
+            return;
+        }
+        _pendingAtomUiTheme = null;
+        _atomUiThemeTimer.Stop();
+        await ApplyAtomUiThemeAsync(dark, palette);
+    }
+
+    private static async Task ApplyAtomUiThemeAsync(bool dark, AppThemePalette palette)
+    {
         try
         {
-            var manager = Application.Current.GetThemeManager();
-            if(manager is not null)
-            {
-                var selection = ThemeSelection.Of("AntDesign")
-                    .WithoutTheme()
-                    .WithAppearance(dark ? ThemeAppearance.Dark : ThemeAppearance.Light)
-                    .WithSeed("ColorPrimary", palette.Accent);
-                await manager.ApplyAsync(selection);
-            }
+            var manager = Application.Current!.GetThemeManager();
+            if (manager is null) return;
+            var selection = ThemeSelection.Of("AntDesign")
+                .WithoutTheme()
+                .WithAppearance(dark ? ThemeAppearance.Dark : ThemeAppearance.Light)
+                .WithSeed("ColorPrimary", palette.Accent);
+            await manager.ApplyAsync(selection);
         }
-        catch(Exception ex) { Log.Warning(ex,"Theme update failed"); }
+        catch (Exception ex) { Log.Warning(ex, "Theme update failed"); }
     }
     private void SetupTray()
     {
@@ -755,7 +880,7 @@ public sealed partial class MainWindow : Window
     private void OnClosing(object? s,WindowClosingEventArgs e)
     {
         if(!_quitting && _settings.CloseToTray && _tray?.Icon is not null) { e.Cancel = true; Hide(); SetPolling(false); return; }
-        _quitting = true; _timer.Stop(); _gitTimer.Stop(); SaveLayout();
+        _quitting = true; _timer.Stop(); _gitTimer.Stop(); FlushPendingSettings(); SaveLayout();
         foreach(var id in _terminals.Keys.ToList()) { ReleaseTerminal(id); }
         _client.Dispose(); _tray?.Dispose();
     }
@@ -774,24 +899,55 @@ public sealed partial class MainWindow : Window
         _gitTimer.Stop();
     }
     private void Quit() { _quitting = true; Close(); }
-    /// <summary>Applies or clears the Win32 accent policy so Windows 10 also gets a blurred backdrop.</summary>
-    private void ApplyWindowsBackdrop(bool translucent)
+    /// <summary>
+    /// Avalonia only has to hand us an alpha-capable surface. The blur itself is requested from DWM (see
+    /// <see cref="WindowsBackdrop"/>), because the compositor's own material is built from the desktop
+    /// wallpaper and therefore blurs the desktop instead of the windows behind the window. "off" releases
+    /// the surface so no material can stay translucent.
+    /// </summary>
+    private static WindowTransparencyLevel[] TransparencyHintFor(string material) =>
+        material == "off" ? [WindowTransparencyLevel.None] : [WindowTransparencyLevel.Transparent];
+
+    /// <summary>
+    /// Avalonia 12 draws WindowDrawnDecorations underneath the window content, and AtomUI's theme paints
+    /// its PART_WindowFrame with the opaque Ant Design background (#141414). That layer sat under every
+    /// transparent surface, so no backdrop material could ever show. It lives in the TopLevelHost, outside
+    /// this window's logical tree, so it is cleared here for this window only (dialogs keep their frame).
+    /// </summary>
+    private void ApplyWindowFrameSurface(bool translucent)
     {
+        Avalonia.Visual root = this;
+        while (Avalonia.VisualTree.VisualExtensions.GetVisualParent(root) is { } parent) root = parent;
+        foreach (var frame in Avalonia.VisualTree.VisualExtensions.GetVisualDescendants(root).OfType<Border>().Where(b => b.Name == "PART_WindowFrame"))
+        {
+            if (translucent) frame.Background = Brushes.Transparent;
+            else frame.ClearValue(Border.BackgroundProperty);
+        }
+    }
+
+    /// <summary>
+    /// Applies exactly one window material and keeps it in sync with the theme, the opacity and the window
+    /// state. The blur is requested from DWM, so it covers whatever is actually behind the window (other
+    /// windows included) instead of the wallpaper-only brush the compositor offers.
+    /// </summary>
+    private void ApplyWindowsBackdrop()
+    {
+        var translucent = Translucent;
+        ApplyWindowFrameSurface(translucent);
         if (!OperatingSystem.IsWindows()) return;
         var handle = TryGetPlatformHandle()?.Handle ?? IntPtr.Zero;
         if (handle == IntPtr.Zero) return;
-        if (!translucent || _settings.BackdropMaterial == "off")
-        {
-            WindowsBackdrop.Apply(handle, "off", 0, 0, 0, 0);
-            return;
-        }
+        var material = translucent ? _settings.BackdropMaterial : "off";
         var canvas = (ResourceBrush("Canvas") as ISolidColorBrush)?.Color ?? Colors.Black;
-        var alpha = (byte)Math.Round(Math.Clamp(_settings.TerminalBackgroundOpacity, 0, 100) / 100d * 200);
-        var applied = WindowsBackdrop.Apply(handle, _settings.BackdropMaterial, alpha, canvas.R, canvas.G, canvas.B);
-        var state = WindowsBackdrop.ReadAccentState(handle);
-        var exStyle = WindowsBackdrop.ExtendedStyle(handle);
-        Log.Information("Win32 backdrop {Material} applied={Applied} accentState={State} exStyle=0x{ExStyle:X} layered={Layered} noRedirection={NoRedirection} alpha={Alpha}",
-            _settings.BackdropMaterial, applied, state, exStyle, (exStyle & 0x80000) != 0, (exStyle & 0x200000) != 0, alpha);
+        // The tint lives in the surface brushes (they carry the palette colour at the requested opacity), so
+        // the window material only supplies the blur. A heavy tint here would darken the window twice.
+        // Quantized to eight steps: one wheel notch must not cost two DwmSetWindowAttribute calls.
+        var tint = (byte)(Math.Round(Math.Round(28 * Math.Clamp(SurfaceAlpha, 0.35, 1)) / 8d) * 8);
+        var signature = $"{material}|{tint}|{_settings.Theme}";
+        if (_backdropSignature == signature) return;
+        _backdropSignature = signature;
+        var path = WindowsBackdrop.Apply(handle, material, _settings.Theme != "light", tint, canvas.R, canvas.G, canvas.B);
+        Log.Information("Backdrop material={Material} path={Path} actual={Actual} alpha={Alpha} tint={Tint}", material, path, ActualTransparencyLevel, SurfaceAlpha, tint);
     }
 
     private void RefreshShortcuts() => _shortcuts = ShortcutMap.Resolve(_settings.Shortcuts);
@@ -802,27 +958,207 @@ public sealed partial class MainWindow : Window
             return;
         if (ShortcutMap.Commands.FirstOrDefault(command => ShortcutMatches(command.Id, e.Key, e.KeyModifiers)) is { } matched)
         { e.Handled = true; await Guard(() => ExecuteShortcutAsync(matched.Id)); return; }
+        // Alt+Enter is Windows Terminal's second default gesture for fullscreen; the rebindable catalog only
+        // stores one gesture per command, so the alias is kept here.
+        if (e.Key == Key.Enter && e.KeyModifiers == KeyModifiers.Alt)
+        { e.Handled = true; ToggleFullScreen(); return; }
+        // Windows Terminal's ctrl+alt+1..8 activates tab N; workspace count is dynamic, so it is handled here
+        // instead of adding eight entries to the rebindable catalog.
+        if (e.KeyModifiers == (KeyModifiers.Control | KeyModifiers.Alt) && DigitIndex(e.Key) is { } workspaceIndex)
+        { e.Handled = true; await Guard(() => ActivateWorkspaceIndexAsync(workspaceIndex)); }
     }
-    /// <summary>Adjusts the terminal background opacity live; the window already owns a transparent surface.</summary>
-    internal Task ChangeTerminalOpacity(int delta, bool reset = false)
+    /// <summary>
+    /// Adjusts the window-wide background opacity live; every surface and terminal follows it. The wheel
+    /// gesture stays silent (the change is visible) while the keyboard shortcut reports the new value.
+    /// </summary>
+    internal Task ChangeSurfaceOpacity(int delta, bool reset = false, bool quiet = false)
     {
         _settings.TerminalBackgroundOpacity = reset
             ? 100
             : Math.Clamp(_settings.TerminalBackgroundOpacity + delta, 0, 100);
-        _store.SaveSettings(_settings);
-        ApplyTerminalSurface(_settings.TerminalBackgroundOpacity < 99.5);
-        Notice($"终端背景不透明度 {_settings.TerminalBackgroundOpacity:0}%");
+        // Persisting on every notch meant a SQLite write per wheel event; the in-memory value is the source
+        // of truth and the debounce flushes it once the gesture stops.
+        _settingsSavePending = true;
+        _settingsSaveTimer.Stop();
+        _settingsSaveTimer.Start();
+        if (quiet) ScheduleSurfaceAppearance();
+        else ApplySurfaceAppearance();
+        if (!quiet) Notice($"窗口背景不透明度 {_settings.TerminalBackgroundOpacity:0}%");
         return Task.CompletedTask;
+    }
+
+    /// <summary>Writes settings once a burst of live changes (wheel, resize) has settled.</summary>
+    private void FlushPendingSettings()
+    {
+        _settingsSaveTimer.Stop();
+        if (!_settingsSavePending) return;
+        _settingsSavePending = false;
+        _store.SaveSettings(_settings);
+    }
+
+    /// <summary>
+    /// Coalesces wheel-driven opacity changes into one appearance update per frame. Re-deriving the palette
+    /// brushes re-resolves every DynamicResource, so a fast spin must not do that per notch.
+    /// </summary>
+    private void ScheduleSurfaceAppearance()
+    {
+        if (_opacityApplyScheduled) return;
+        _opacityApplyScheduled = true;
+        Avalonia.Threading.Dispatcher.UIThread.Post(() =>
+        {
+            _opacityApplyScheduled = false;
+            ApplySurfaceAppearance();
+        }, Avalonia.Threading.DispatcherPriority.Render);
+    }
+
+    /// <summary>Windows Terminal steps the opacity by one percent per wheel notch.</summary>
+    internal const int OpacityWheelStep = 1;
+
+    /// <summary>
+    /// Ctrl+Shift+wheel steps the background opacity and Ctrl+wheel zooms the text, both as in Windows
+    /// Terminal. Kept separate from the key handler so the regression can drive it without a pointer.
+    /// </summary>
+    internal void HandleWheel(KeyModifiers modifiers, double delta)
+    {
+        if (Math.Abs(delta) < 0.01) return;
+        if (modifiers.HasFlag(KeyModifiers.Control) && modifiers.HasFlag(KeyModifiers.Shift))
+        {
+            _ = ChangeSurfaceOpacity(delta > 0 ? OpacityWheelStep : -OpacityWheelStep, quiet: true);
+            return;
+        }
+        if (!modifiers.HasFlag(KeyModifiers.Control)) return;
+        if (Session is not { } session || !_terminals.TryGetValue(session.Id, out var terminal)) return;
+        if (delta > 0) terminal.ZoomIn(); else terminal.ZoomOut();
+    }
+
+    /// <summary>Only Ctrl combinations are terminal gestures; everything else scrolls as usual.</summary>
+    private void OnPointerWheel(object? sender, PointerWheelEventArgs e)
+    {
+        if (!e.KeyModifiers.HasFlag(KeyModifiers.Control)) return;
+        e.Handled = true;
+        HandleWheel(e.KeyModifiers, e.Delta.Y);
+    }
+
+    /// <summary>Windows Terminal's toggleFullscreen, reachable through F11 (rebindable) or Alt+Enter.</summary>
+    internal void ToggleFullScreen() =>
+        WindowState = WindowState == WindowState.FullScreen ? WindowState.Normal : WindowState.FullScreen;
+
+    private void RememberPane(string id)
+    {
+        _paneMru.Remove(id);
+        _paneMru.Insert(0, id);
+        if (_paneMru.Count > 16) _paneMru.RemoveRange(16, _paneMru.Count - 16);
+    }
+
+    /// <summary>Windows Terminal's ctrl+alt+left: back to the pane used before the current one.</summary>
+    internal void FocusPreviousPane()
+    {
+        var current = _layout.SelectedSessionId;
+        var visible = PaneLayout.SessionIds(_layout.Panes).ToHashSet(StringComparer.Ordinal);
+        var target = _paneMru.FirstOrDefault(id => id != current && visible.Contains(id));
+        if (target is null) return;
+        ActivatePane(target);
+    }
+
+    /// <summary>Applies an operation to the focused pane's terminal, if one is live.</summary>
+    private void RunTerminal(Action<TerminalControl> action)
+    {
+        if (Session is not { } session || !_terminals.TryGetValue(session.Id, out var terminal)) return;
+        action(terminal);
+    }
+
+    /// <summary>
+    /// Marker palette for the dot in front of a terminal title. The first entry means "follow the tool
+    /// preset"; the rest are explicit picks and cycle on click.
+    /// </summary>
+    private static readonly string[] PaneMarkers =
+        ["", "#7C8CFF", "#45C97A", "#E5C07B", "#E06C75", "#C678DD", "#56B6C2", "#4FB3D9"];
+
+    private ToolProfile? ToolForSession(string sessionId)
+    {
+        var session = _sessions.FirstOrDefault(candidate => candidate.Id == sessionId);
+        if (session is null) return null;
+        var executable = Path.GetFileNameWithoutExtension(session.Executable);
+        return _tools.FirstOrDefault(tool => string.Equals(
+            Path.GetFileNameWithoutExtension(tool.Executable), executable, StringComparison.OrdinalIgnoreCase));
+    }
+
+    /// <summary>Colour of the terminal marker dot: explicit pick first, tool preset otherwise.</summary>
+    internal Color PaneMarkerColor(string sessionId)
+    {
+        var stored = _layout.SessionColors.GetValueOrDefault(sessionId) ?? "";
+        var text = stored.Length == 0 ? ToolForSession(sessionId)?.Color ?? "#7C8CFF" : stored;
+        return Color.TryParse(text, out var color) ? color : Colors.Gray;
+    }
+
+    /// <summary>Advances the marker colour of one terminal and persists it with the layout.</summary>
+    internal Color CyclePaneMarker(string sessionId)
+    {
+        var current = _layout.SessionColors.GetValueOrDefault(sessionId) ?? "";
+        var index = Array.IndexOf(PaneMarkers, current);
+        var next = index < 0 ? PaneMarkers[1] : PaneMarkers[(index + 1) % PaneMarkers.Length];
+        if (next.Length == 0) _layout.SessionColors.Remove(sessionId);
+        else _layout.SessionColors[sessionId] = next;
+        SaveLayout();
+        return PaneMarkerColor(sessionId);
+    }
+
+    private static readonly string[] MaterialCycle = ["off", "transparent", "acrylic", "blur", "mica"];
+
+    private static string MaterialLabel(string material) => material switch
+    {
+        "acrylic" => "亚克力",
+        "mica" => "云母",
+        "blur" => "模糊",
+        "transparent" => "纯透明",
+        _ => "关闭"
+    };
+
+    /// <summary>Cycles the window material without opening the settings page, so the looks can be compared live.</summary>
+    private Task CycleBackdropMaterialAsync()
+    {
+        var index = Array.IndexOf(MaterialCycle, _settings.BackdropMaterial);
+        var next = MaterialCycle[(index + 1 + MaterialCycle.Length) % MaterialCycle.Length];
+        _settings.BackdropMaterial = next;
+        _store.SaveSettings(_settings);
+        _backdropSignature = "";
+        ApplySurfaceAppearance();
+        Notice($"窗口透明材质：{MaterialLabel(next)}");
+        return Task.CompletedTask;
+    }
+
+    /// <summary>Windows Terminal's ctrl+alt+1..8 switches to that tab; here it activates workspace N.</summary>
+    private async Task ActivateWorkspaceIndexAsync(int index)
+    {
+        var workspaces = _layout.WorkspaceTabs.Where(w => w.ProjectId == _layout.SelectedProjectId).ToArray();
+        if (index < 0 || index >= workspaces.Length) return;
+        await SelectWorkspaceAsync(workspaces[index]);
+    }
+
+    private static int? DigitIndex(Key key)
+    {
+        if (key is >= Key.D1 and <= Key.D8) return (int)key - (int)Key.D1;
+        if (key is >= Key.NumPad1 and <= Key.NumPad8) return (int)key - (int)Key.NumPad1;
+        return null;
     }
 
     private bool IsAlwaysAvailableShortcut(Key key, KeyModifiers modifiers) =>
         ShortcutMap.Commands.FirstOrDefault(command => ShortcutMatches(command.Id, key, modifiers))?.Id
-            is "terminal.zoom-in" or "terminal.zoom-out" or "terminal.zoom-reset" or "window.opacity-up" or "window.opacity-down" or "window.opacity-reset" or "terminal.opacity-up" or "terminal.opacity-down" or "terminal.opacity-reset";
+            is "terminal.zoom-in" or "terminal.zoom-out" or "terminal.zoom-reset" or "window.opacity-up" or "window.opacity-down" or "window.opacity-reset";
     internal async Task ExecuteShortcutAsync(string id)
     {
         switch (id)
         {
             case "terminal.new": await NewSessionAsync(); break;
+            case "pane.duplicate": await DuplicateSessionAsync(); break;
+            case "pane.focus-previous": FocusPreviousPane(); break;
+            case "window.fullscreen": ToggleFullScreen(); break;
+            case "window.settings": SettingsClick(this, new RoutedEventArgs()); break;
+            case "window.material-cycle": await CycleBackdropMaterialAsync(); break;
+            case "terminal.scroll-top": RunTerminal(terminal => terminal.ScrollToTop()); break;
+            case "terminal.scroll-bottom": RunTerminal(terminal => terminal.ScrollToBottom()); break;
+            case "terminal.scroll-page-up": RunTerminal(terminal => terminal.ScrollPageUp()); break;
+            case "terminal.scroll-page-down": RunTerminal(terminal => terminal.ScrollPageDown()); break;
             case "workspace.new": await NewWorkspaceAsync(); break;
             case "pane.split-vertical": await CreateShellAsync("vertical"); break;
             case "pane.split-horizontal": await CreateShellAsync("horizontal"); break;
@@ -849,12 +1185,11 @@ public sealed partial class MainWindow : Window
             case "terminal.zoom-in": if (Session is { } zoomIn && _terminals.TryGetValue(zoomIn.Id, out var zoomInTerminal)) zoomInTerminal.ZoomIn(); break;
             case "terminal.zoom-out": if (Session is { } zoomOut && _terminals.TryGetValue(zoomOut.Id, out var zoomOutTerminal)) zoomOutTerminal.ZoomOut(); break;
             case "terminal.zoom-reset": if (Session is { } zoomReset && _terminals.TryGetValue(zoomReset.Id, out var zoomResetTerminal)) zoomResetTerminal.ResetZoom(); break;
-            case "window.opacity-up": Opacity = Math.Clamp(Opacity + 0.05, 0.55, 1.0); break;
-            case "window.opacity-down": Opacity = Math.Clamp(Opacity - 0.05, 0.55, 1.0); break;
-            case "window.opacity-reset": Opacity = 1.0; break;
-            case "terminal.opacity-up": await ChangeTerminalOpacity(10); break;
-            case "terminal.opacity-down": await ChangeTerminalOpacity(-10); break;
-            case "terminal.opacity-reset": await ChangeTerminalOpacity(0, reset: true); break;
+            // One opacity for the whole window: chrome and terminal move together, which is what makes the
+            // result read as a translucent window instead of one see-through rectangle in the middle.
+            case "window.opacity-up": await ChangeSurfaceOpacity(10); break;
+            case "window.opacity-down": await ChangeSurfaceOpacity(-10); break;
+            case "window.opacity-reset": await ChangeSurfaceOpacity(0, reset: true); break;
         }
     }
     private async Task CycleSessionAsync(bool forward)

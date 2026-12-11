@@ -54,8 +54,9 @@ public sealed partial class MainWindow
 
     private void ActivatePane(string id)
     {
-        if (_layout.SelectedSessionId == id) return;
+        if (_layout.SelectedSessionId == id) { RememberPane(id); return; }
         _layout.SelectedSessionId = id;
+        RememberPane(id);
         SaveLayout(); RenderNavigation(); UpdatePaneHighlights();
         _ = RefreshGitStatusAsync(force: true);
     }
@@ -163,10 +164,19 @@ public sealed partial class MainWindow
                 else if (e.Key == Key.Escape) { e.Handled = true; CancelPaneTitleEdit(id); }
             };
             editor.LostFocus += async (_, _) => await CommitPaneTitleAsync(id, editor);
-            var tool = _tools.FirstOrDefault(t => string.Equals(Path.GetFileNameWithoutExtension(t.Executable), Path.GetFileNameWithoutExtension(session.Executable), StringComparison.OrdinalIgnoreCase));
             var dot = new Border { Width = 7, Height = 7, CornerRadius = new CornerRadius(4), Margin = new Thickness(0, 0, 7, 0), VerticalAlignment = VerticalAlignment.Center };
-            dot.Background = Color.TryParse(tool?.Color ?? "#7C8CFF", out var color) ? new SolidColorBrush(color) : ResourceBrush("Accent");
-            header.Children.Add(dot);
+            dot.Background = new SolidColorBrush(PaneMarkerColor(id));
+            ToolTip.SetTip(dot, "终端标识颜色 · 点击切换（首档跟随工具预设）");
+            dot.Cursor = new Cursor(StandardCursorType.Hand);
+            // A bigger hit area than the 7 px dot, so the colour is easy to change without aiming.
+            var dotHit = new Border { Padding = new Thickness(4, 0, 0, 0), Background = Brushes.Transparent, VerticalAlignment = VerticalAlignment.Center, Child = dot };
+            dotHit.PointerPressed += (_, e) =>
+            {
+                e.Handled = true;
+                ActivatePane(id);
+                dot.Background = new SolidColorBrush(CyclePaneMarker(id));
+            };
+            header.Children.Add(dotHit);
             Grid.SetColumn(editor, 1); header.Children.Add(editor);
             var menuButton = new Button { Content = new Avalonia.Controls.Shapes.Path { Data = Avalonia.Media.Geometry.Parse("M2,6.5 H2.01 M6.5,6.5 H6.51 M11,6.5 H11.01"), Width = 13, Height = 13, Stretch = Avalonia.Media.Stretch.None, StrokeThickness = 2, StrokeLineCap = Avalonia.Media.PenLineCap.Round }, Classes = { "status-icon" } };
             ToolTip.SetTip(menuButton, "终端操作：重命名、分屏、重启、关闭");

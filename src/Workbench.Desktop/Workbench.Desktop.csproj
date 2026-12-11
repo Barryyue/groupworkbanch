@@ -12,6 +12,8 @@
     <Product>TermFold</Product>
     <Title>TermFold</Title>
     <AvaloniaUseCompiledBindingsByDefault>false</AvaloniaUseCompiledBindingsByDefault>
+    <!-- Start-up is dominated by JIT of Avalonia/AtomUI; precompiling the published build removes most of it. -->
+    <PublishReadyToRun Condition="'$(Configuration)' == 'Release'">true</PublishReadyToRun>
   </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="Avalonia.Desktop" Version="12.2.1" />

@@ -15,6 +15,11 @@ using Workbench.Protocol;
 namespace Workbench.Desktop;
 public sealed partial class MainWindow
 {
+    /// <summary>Alpha of a palette brush resource, so opacity assertions read the real rendered value.</summary>
+    private static int ResourceAlpha(string key) =>
+        Application.Current!.Resources[key] is ISolidColorBrush brush ? brush.Color.A : -1;
+    /// <summary>Alpha of the window background itself: 0 means the backdrop material can show through.</summary>
+    private int WindowAlpha() => Background is ISolidColorBrush brush ? brush.Color.A : -1;
     // Runs on a real desktop with an isolated host; invoked only by the verification script.
     private async Task RunVerificationAsync()
     {
@@ -242,30 +247,130 @@ public sealed partial class MainWindow
             await UntilAsync(async () => await _terminals[a.Id].FindInBufferAsync("WB_UI_NATIVE_OK_你好") > 0 && await _terminals[a.Id].FindInBufferAsync("Write-Output") > 0);
             checks.Add("Native terminal rendered interactive PowerShell output including Chinese");
             _settings.TerminalBackground = "#123456"; _settings.TerminalBackgroundOpacity = 50; await ApplyThemeAsync();
-            if(_terminals[a.Id].Background is not SolidColorBrush terminalBrush || terminalBrush.Color.A is < 126 or > 129 || terminalBrush.Color.R != 0x12 || terminalBrush.Color.G != 0x34 || terminalBrush.Color.B != 0x56)
-                throw new Exception("Terminal background color/opacity was not applied.");
+            // The terminal colour now lands on the pane tint (the terminal itself stays clear), so the gap
+            // around the terminal and the pane header get the exact same colour instead of a clear hole.
+            if (Application.Current!.Resources["TerminalSurface"] is not SolidColorBrush tintedPane
+                || tintedPane.Color.A is < 126 or > 129
+                || tintedPane.Color.R != 0x12 || tintedPane.Color.G != 0x34 || tintedPane.Color.B != 0x56)
+                throw new Exception("Terminal background color/opacity was not applied to the pane tint.");
+            if (_terminals[a.Id].Background is not ISolidColorBrush { Color.A: 0 })
+                throw new Exception($"While translucent the terminal must stay clear so the pane tint is the only layer (alpha {(_terminals[a.Id].Background as ISolidColorBrush)?.Color.A}).");
+            // One opacity for the whole window: a single translucent rectangle in the middle of an opaque
+            // window was the reported bug, so every chrome palette brush has to carry the same alpha.
+            // Chrome keeps a little more body than the terminal (0.5 -> 0.5875), so the window has hierarchy
+            // instead of one flat haze, while both stay translucent.
+            foreach (var key in new[] { "Canvas", "Surface", "Raised" })
+                if (ResourceAlpha(key) is < 148 or > 152)
+                    throw new Exception($"Chrome brush {key} ignored the window opacity (alpha {ResourceAlpha(key)}).");
+            if (ResourceAlpha("Surface") <= 129)
+                throw new Exception("The chrome is not allowed to be as transparent as the terminal area.");
+            // The pane frame carries the terminal tint: without it the gap around the terminal and the pane
+            // header sit on the bare desktop and their text becomes unreadable.
+            if (ResourceAlpha("TerminalSurface") is < 126 or > 129)
+                throw new Exception($"The pane frame lost its tint, the area around the terminal would be fully clear (alpha {ResourceAlpha("TerminalSurface")}).");
+            if (_terminals[a.Id].Background is not ISolidColorBrush { Color.A: 0 })
+                throw new Exception("The terminal control must paint a clear background so the pane tint stays the only layer.");
+            if (ResourceAlpha("DialogSurface") != 255)
+                throw new Exception("The dialog shell must stay opaque while the window is translucent.");
+            if (WindowAlpha() != 0)
+                throw new Exception($"A translucent window did not switch its window background to transparent (alpha {WindowAlpha()}).");
+            if (ActualTransparencyLevel == WindowTransparencyLevel.None)
+                throw new Exception("The window admitted no transparency level, so no backdrop can be drawn.");
+
             _settings.TerminalBackground = "theme"; _settings.TerminalBackgroundOpacity = 0; await ApplyThemeAsync();
             if (Application.Current!.Resources["TerminalSurface"] is not Avalonia.Media.ISolidColorBrush transparentSurface || transparentSurface.Color.A != 0)
-                throw new Exception($"A fully transparent terminal did not switch its surface brush to transparent (material={_settings.BackdropMaterial}, brush={Application.Current!.Resources["TerminalSurface"]}).");            if (OperatingSystem.IsWindows())
+                throw new Exception($"A fully transparent terminal did not switch its surface brush to transparent (material={_settings.BackdropMaterial}, brush={Application.Current!.Resources["TerminalSurface"]}).");
+            if (ResourceAlpha("Surface") != 0)
+                throw new Exception($"A fully transparent window left its chrome panels opaque (alpha {ResourceAlpha("Surface")}).");
+
+            if (OperatingSystem.IsWindows())
             {
                 _settings.TerminalBackground = "theme"; _settings.TerminalBackgroundOpacity = 50;
+                // The blur has to come from DWM: the compositor's acrylic brush is built from the wallpaper,
+                // so the window behind a translucent TermFold was never part of it and only a blurred image
+                // of the desktop was visible.
                 _settings.BackdropMaterial = "acrylic"; await ApplyThemeAsync();
-                await Task.Delay(200);
-                if (Background is not ISolidColorBrush acrylicBackground || acrylicBackground.Color.A != 0)
-                    throw new Exception("A translucent terminal did not switch the window background to transparent.");
-                // CI runners may lack DWM composition; the app-side contract is a transparent
-                // background plus the requested backdrop material, which the assertions above cover.
-                Serilog.Log.Information("Verification transparency level: {Level}", ActualTransparencyLevel);
-                _settings.BackdropMaterial = "off"; await ApplyThemeAsync();
-                if (Background is not ISolidColorBrush opaqueBackground || opaqueBackground.Color.A != 255)
+                await Task.Delay(400);
+                if (WindowAlpha() != 0)
+                    throw new Exception("A translucent window did not switch its window background to transparent.");
+                if (WindowsBackdrop.LastPath is not ("dwm" or "accent" or "accent-failed"))
+                    throw new Exception($"The acrylic material was not requested from DWM (path {WindowsBackdrop.LastPath}).");
+                if (TransparencyLevelHint?.Contains(WindowTransparencyLevel.AcrylicBlur) == true)
+                    throw new Exception("The compositor acrylic must not be requested: it blurs the wallpaper instead of what is behind the window.");
+                Serilog.Log.Information("Verification backdrop path {Path} level {Level}", WindowsBackdrop.LastPath, ActualTransparencyLevel);
+                _settings.TerminalBackgroundOpacity = 55; await ApplyThemeAsync(); await Task.Delay(150);
+                using (var translucentShot = new RenderTargetBitmap(new Avalonia.PixelSize((int)Bounds.Width, (int)Bounds.Height)))
+                { translucentShot.Render(this); translucentShot.Save(Path.Combine(output, "desktop-translucent.png"), PngBitmapEncoderOptions.Default); }
+                _settings.TerminalBackgroundOpacity = 50; await ApplyThemeAsync();
+
+                _settings.BackdropMaterial = "transparent"; await ApplyThemeAsync(); await Task.Delay(400);
+                if (WindowsBackdrop.LastPath != "none")
+                    throw new Exception($"Pure transparency left a window material active ({WindowsBackdrop.LastPath}).");
+                if (ResourceAlpha("Surface") is < 148 or > 152)
+                    throw new Exception("Pure transparency did not keep the chrome panel alpha.");
+                if (WindowAlpha() != 0)
+                    throw new Exception("Pure transparency did not keep the window itself transparent.");
+
+                _settings.BackdropMaterial = "blur"; await ApplyThemeAsync(); await Task.Delay(400);
+                if (WindowsBackdrop.LastPath is not ("accent" or "accent-failed"))
+                    throw new Exception($"The blur material did not use the Win32 accent path (path {WindowsBackdrop.LastPath}).");
+
+                _settings.BackdropMaterial = "off"; await ApplyThemeAsync(); await Task.Delay(400);
+                if (ResourceAlpha("Surface") != 255)
+                    throw new Exception("Turning the backdrop off did not make the chrome panels opaque again.");
+                if (WindowAlpha() != 255)
                     throw new Exception("Turning the backdrop off did not restore an opaque window.");
-                _settings.BackdropMaterial = "acrylic";
+                if (WindowsBackdrop.LastPath != "none")
+                    throw new Exception("Turning the backdrop off left a window material active.");
+                _settings.BackdropMaterial = "transparent";
             }
+            // Windows Terminal parity: the material can be cycled live, and scroll top/bottom goes through the
+            // terminal's own commands instead of a private implementation.
+            var materialBeforeCycle = _settings.BackdropMaterial;
+            await CycleBackdropMaterialAsync();
+            if (_settings.BackdropMaterial == materialBeforeCycle)
+                throw new Exception("Cycling the window material did not change it.");
+            _settings.BackdropMaterial = materialBeforeCycle;
+            await ApplyThemeAsync();
+            RunTerminal(terminal => terminal.ScrollToTop());
+            RunTerminal(terminal => terminal.ScrollToBottom());
+            RunTerminal(terminal => terminal.ScrollPageUp());
+            RunTerminal(terminal => terminal.ScrollPageDown());
+            checks.Add("Material cycle shortcut and terminal scroll commands run against the live pane");
+
+            // Terminal marker dot: click cycles the colour, and the choice survives a layout reload.
+            var markerBefore = PaneMarkerColor(a.Id);
+            var markerAfter = CyclePaneMarker(a.Id);
+            if (markerAfter == markerBefore)
+                throw new Exception("Cycling the terminal marker colour did not change it.");
+            var storedMarker = _layout.SessionColors.GetValueOrDefault(a.Id);
+            if (storedMarker is not { Length: 7 } || !storedMarker.StartsWith('#'))
+                throw new Exception($"The terminal marker colour was not stored as #RRGGBB (got '{storedMarker}').");
+            if (_store.LoadLayout().SessionColors.GetValueOrDefault(a.Id) != storedMarker)
+                throw new Exception("The terminal marker colour did not reach the layout store.");
+            CyclePaneMarker(a.Id);
+            checks.Add("Terminal marker colour cycles on click and persists with the layout");
+
+            // Windows Terminal parity: Ctrl+Shift+wheel steps the background opacity by one percent per
+            // notch, Ctrl+wheel zooms, F11 (and Alt+Enter) toggle full screen.
+            _settings.TerminalBackgroundOpacity = 50; await ApplyThemeAsync();
+            HandleWheel(KeyModifiers.Control | KeyModifiers.Shift, 1);
+            if (_settings.TerminalBackgroundOpacity != 51)
+                throw new Exception($"Ctrl+Shift+wheel did not step the background opacity by 1% (got {_settings.TerminalBackgroundOpacity}).");
+            HandleWheel(KeyModifiers.Control | KeyModifiers.Shift, -1);
+            if (_settings.TerminalBackgroundOpacity != 50)
+                throw new Exception("Ctrl+Shift+wheel did not step the background opacity back.");
+            ToggleFullScreen();
+            if (WindowState != WindowState.FullScreen) throw new Exception("Full screen toggle did not enter full screen.");
+            ToggleFullScreen();
+            if (WindowState == WindowState.FullScreen) throw new Exception("Full screen toggle did not leave full screen.");
+            checks.Add("Windows Terminal parity gestures: Ctrl+Shift+wheel opacity step and F11 full screen");
+
             _settings.TerminalBackground = "theme"; _settings.TerminalBackgroundOpacity = 40; await ApplyThemeAsync();
-            if (_terminals[a.Id].Background is not SolidColorBrush themeBrush || themeBrush.Color.A is < 100 or > 104)
-                throw new Exception($"Theme background ignored the opacity setting (alpha {(_terminals[a.Id].Background as SolidColorBrush)?.Color.A}).");
+            if (ResourceAlpha("TerminalSurface") is < 100 or > 104)
+                throw new Exception($"Theme background ignored the opacity setting (alpha {ResourceAlpha("TerminalSurface")}).");
             _settings.TerminalBackground = "theme"; _settings.TerminalBackgroundOpacity = 100; await ApplyThemeAsync();
-            checks.Add("Terminal background color and transparency apply live");
+            checks.Add("Window-wide transparency, backdrop materials and opacity shortcuts apply live");
             var originalColorTheme = _settings.ColorTheme;
             var originalAppearance = _settings.Theme;
             foreach (var preset in AppThemeCatalog.Presets)
@@ -297,13 +402,51 @@ public sealed partial class MainWindow
             AdjustActiveSplit(Key.Down);
             var adjustedRatio = _layout.Panes!.Second!.Ratio;
             if (adjustedRatio <= 0.5 || _store.LoadLayout().Panes!.Second!.Ratio != adjustedRatio) throw new Exception("Split resize was not persisted.");
+            // Windows Terminal's duplicateTab, adapted to panes.
+            var duplicateSource = Session ?? throw new InvalidOperationException("Duplicate pane needs a focused terminal.");
+            await DuplicateSessionAsync();
+            await Task.Delay(200); // let the Loaded-priority focus move settle before reading the selection
+            var duplicated = Session ?? throw new Exception("Duplicating the pane did not select the clone.");
+            if (duplicated.Id == duplicateSource.Id || duplicated.WorkingDirectory != duplicateSource.WorkingDirectory
+                || duplicated.Executable != duplicateSource.Executable)
+                throw new Exception($"The duplicated pane did not repeat the executable and directory (source id={duplicateSource.Id} exe={duplicateSource.Executable} dir={duplicateSource.WorkingDirectory} args={string.Join(' ', duplicateSource.Launch.Arguments)}; clone id={duplicated.Id} exe={duplicated.Executable} dir={duplicated.WorkingDirectory} args={string.Join(' ', duplicated.Launch.Arguments)}).");
+            if (PaneLayout.SessionIds(_layout.Panes).Count() != 4)
+                throw new Exception("The duplicated pane did not join the workspace tree.");
+            created.Add(duplicated.Id);
+            await CloseSessionAsync(duplicated.Id);
+            if (!PaneLayout.SessionIds(_layout.Panes).SequenceEqual(ids))
+                throw new Exception("Closing the duplicated pane did not restore the pane tree.");
+            // Closing the clone moves the focus; keep the pane the later assertions expect selected.
+            _layout.SelectedSessionId = duplicateSource.Id; SaveLayout(); RenderNavigation(); await RenderWorkspaceAsync();
+            checks.Add("Ctrl+Shift+D duplicates the focused terminal in the same directory and closes cleanly");
+            // Windows Terminal's ctrl+alt+left: back to the pane used before the current one.
+            ActivatePane(ids[1]);
+            ActivatePane(ids[2]);
+            FocusPreviousPane();
+            if (_layout.SelectedSessionId != ids[1])
+                throw new Exception($"Focusing the previously used pane went to {_layout.SelectedSessionId} instead of {ids[1]}.");
+            checks.Add("Ctrl+Alt+Left returns to the previously used pane");
+            // Leaving another pane selected would be persisted into this workspace and break the checks below.
+            _layout.SelectedSessionId = c.Id; SaveLayout(); RenderNavigation(); await RenderWorkspaceAsync();
+
+            var opacityBeforeShortcut = _settings.TerminalBackgroundOpacity;
             OnKeyDown(this, new KeyEventArgs { Key = Key.Down, KeyModifiers = KeyModifiers.Control | KeyModifiers.Alt });
-            if (Opacity >= 1) throw new Exception("Opacity shortcut did not reduce opacity.");
+            if (_settings.TerminalBackgroundOpacity >= opacityBeforeShortcut) throw new Exception("Opacity shortcut did not lower the window background opacity.");
+            if (ResourceAlpha("Surface") >= 255)
+                throw new Exception("Opacity shortcut did not reach the chrome panels.");
             OnKeyDown(this, new KeyEventArgs { Key = Key.D0, KeyModifiers = KeyModifiers.Control | KeyModifiers.Alt });
-            if (Opacity != 1) throw new Exception("Opacity reset failed.");
+            if (_settings.TerminalBackgroundOpacity != 100) throw new Exception("Opacity reset failed.");
+            if (ResourceAlpha("Surface") != 255)
+                throw new Exception("Opacity reset did not restore opaque panels.");
             await CreateShellAsync(newWorkspace: true); var other = Session!; created.Add(other.Id);
             var otherWorkspace = WorkspaceLayout.Current(_layout)!;
             if (SidebarWorkspaceRows() != 2) throw new Exception("New workspace did not add one sidebar node.");
+            // Windows Terminal's ctrl+alt+1..8 activates tab N, here workspace N.
+            await ActivateWorkspaceIndexAsync(0);
+            if (_layout.SelectedWorkspaceId != firstWorkspace.Id) throw new Exception("Workspace 1 was not activated by index.");
+            await ActivateWorkspaceIndexAsync(1);
+            if (_layout.SelectedWorkspaceId != otherWorkspace.Id) throw new Exception("Workspace 2 was not activated by index.");
+            checks.Add("Ctrl+Alt+1..8 activates workspace N");
             await SelectWorkspaceAsync(firstWorkspace);
             if (!PaneLayout.SessionIds(_layout.Panes).SequenceEqual(ids) || _layout.SelectedSessionId != c.Id) throw new Exception("Switching workspace lost splits or focus.");
             var alternate = new ProjectProfile { Name = "Other directory fixture", Directory = output };

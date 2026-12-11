@@ -312,6 +312,13 @@ public sealed class WorkbenchStore
         ArgumentNullException.ThrowIfNull(value.WorkspaceTabs);
         ArgumentNullException.ThrowIfNull(value.Workspaces);
         ArgumentNullException.ThrowIfNull(value.ActiveWorkspaceIds);
+        ArgumentNullException.ThrowIfNull(value.SessionColors);
+        foreach (var (sessionId, color) in value.SessionColors)
+        {
+            RequireId(sessionId);
+            if (color.Length != 0 && !System.Text.RegularExpressions.Regex.IsMatch(color, @"^#[0-9A-Fa-f]{6}$"))
+                throw new ArgumentException("Session colours must be empty or #RRGGBB.");
+        }
         var workspaceIds = new HashSet<string>(StringComparer.Ordinal);
         var ownedSessions = new HashSet<string>(StringComparer.Ordinal);
         foreach (var workspace in value.WorkspaceTabs)

@@ -7,6 +7,10 @@
     <SolidColorBrush x:Key="Ink">#DEE5EF</SolidColorBrush>
     <SolidColorBrush x:Key="Muted">#8995A7</SolidColorBrush>
     <SolidColorBrush x:Key="Accent">#719DFF</SolidColorBrush>
+    <!-- Runtime re-derives every key above from the shared window opacity; these two keep their defaults
+         so the first frame and floating dialogs never resolve to a missing resource. Dialogs stay opaque. -->
+    <SolidColorBrush x:Key="DialogSurface">#191E26</SolidColorBrush>
+    <SolidColorBrush x:Key="TerminalSurface">#191E26</SolidColorBrush>
   </Application.Resources>
   <Application.Styles>
     <FluentTheme />
@@ -16,7 +20,7 @@
     <Style Selector="TextBlock.eyebrow"><Setter Property="Foreground" Value="{DynamicResource Muted}"/><Setter Property="FontSize" Value="11"/><Setter Property="FontWeight" Value="SemiBold"/><Setter Property="LetterSpacing" Value="1"/></Style>
     <Style Selector="Button.pane-title-button"><Setter Property="Background" Value="Transparent"/><Setter Property="BorderThickness" Value="0"/><Setter Property="Padding" Value="2,0"/><Setter Property="HorizontalAlignment" Value="Left"/><Setter Property="HorizontalContentAlignment" Value="Left"/></Style>
     <Style Selector="Button.pane-title-button:pointerover"><Setter Property="Background" Value="Transparent"/></Style>
-    <Style Selector="Button.pane-title-button:pointerover TextBlock.pane-caption"><Setter Property="Foreground" Value="{DynamicResource Ink}"/></Style>    <Style Selector="TextBlock.pane-caption"><Setter Property="Foreground" Value="{DynamicResource Muted}"/></Style>    <Style Selector="Border.dialog-shell"><Setter Property="Background" Value="{DynamicResource Surface}"/><Setter Property="BorderBrush" Value="{DynamicResource Line}"/><Setter Property="BoxShadow" Value="0 16 40 0 #40000000"/></Style>
+    <Style Selector="Button.pane-title-button:pointerover TextBlock.pane-caption"><Setter Property="Foreground" Value="{DynamicResource Ink}"/></Style>    <Style Selector="TextBlock.pane-caption"><Setter Property="Foreground" Value="{DynamicResource Muted}"/></Style>    <Style Selector="Border.dialog-shell"><Setter Property="Background" Value="{DynamicResource DialogSurface}"/><Setter Property="BorderBrush" Value="{DynamicResource Line}"/><Setter Property="BoxShadow" Value="0 16 40 0 #40000000"/></Style>
     <Style Selector="Border.dialog-actions"><Setter Property="Background" Value="Transparent"/><Setter Property="BorderBrush" Value="{DynamicResource Line}"/></Style>
     <Style Selector="Border.dialog-rule"><Setter Property="Background" Value="{DynamicResource Line}"/></Style>    <Style Selector="Border.pane-frame"><Setter Property="Background" Value="{DynamicResource TerminalSurface}"/><Setter Property="BorderBrush" Value="{DynamicResource Line}"/></Style>
     <Style Selector="Border.pane-frame.active"><Setter Property="BorderBrush" Value="{DynamicResource Accent}"/></Style>
