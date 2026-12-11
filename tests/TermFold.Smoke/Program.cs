@@ -12,10 +12,13 @@ return await SmokeAsync(args);
 
 static int Child(string[] arguments)
 {
+    // The cwd is reported through a file: a long macOS temp path would wrap in the PTY, and
+    // /var is a symlink to /private/var so the physical and logical paths differ.
+    if (Environment.GetEnvironmentVariable("WORKBENCH_CWD_REPORT") is { Length: > 0 } report)
+        File.WriteAllText(report, Environment.CurrentDirectory);
     Console.OutputEncoding = new UTF8Encoding(false);
     Console.InputEncoding = new UTF8Encoding(false);
     Console.WriteLine("BOOT_READY");
-    Console.WriteLine("CWD=" + B64(System.Environment.CurrentDirectory));
     Console.WriteLine("ENV=" + B64(System.Environment.GetEnvironmentVariable("WORKBENCH_TEST") ?? ""));
     for (var i = 0; i < arguments.Length; i++) Console.WriteLine($"ARG{i}=" + B64(arguments[i]));
     string? line;
@@ -50,6 +53,26 @@ static int Child(string[] arguments)
     return 0;
 }
 static string B64(string text) => Convert.ToBase64String(Encoding.UTF8.GetBytes(text));
+/// <summary>
+/// Resolves symlinked path segments. macOS temp directories live under /var, which is a link to
+/// /private/var: the parent keeps the logical path while the child reports the physical one.
+/// </summary>
+static string CanonicalPath(string path)
+{
+    var full = Path.GetFullPath(path);
+    var root = Path.GetPathRoot(full) ?? Path.DirectorySeparatorChar.ToString();
+    var current = root;
+    foreach (var segment in full[root.Length..].Split(Path.DirectorySeparatorChar, StringSplitOptions.RemoveEmptyEntries))
+    {
+        var next = Path.Combine(current, segment);
+        try { current = new DirectoryInfo(next).ResolveLinkTarget(true)?.FullName ?? next; }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { current = next; }
+    }
+    return current.TrimEnd(Path.DirectorySeparatorChar);
+}
+static bool SamePath(string left, string right) => string.Equals(
+    CanonicalPath(left), CanonicalPath(right),
+    OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal);
 static void Check(bool condition, string message) { if (!condition) throw new Exception("FAIL: " + message); Console.WriteLine("PASS: " + message); }
 static void DumpHostLog(string temp)
 {
@@ -136,7 +159,11 @@ static async Task<int> SmokeAsync(string[] args)
         {
             Id = "smoke-session", Name = "Smoke", ProjectId = "smoke-project", Executable = System.Environment.ProcessPath!,
             Arguments = new[] { "--child" }.Concat(expectedArgs).ToArray(), WorkingDirectory = cwd,
-            Environment = new Dictionary<string, string> { ["WORKBENCH_TEST"] = "value with spaces 中文" }, Columns = 120, Rows = 32
+            Environment = new Dictionary<string, string>
+            {
+                ["WORKBENCH_TEST"] = "value with spaces 中文",
+                ["WORKBENCH_CWD_REPORT"] = Path.Combine(temp, "child-cwd.txt")
+            }, Columns = 120, Rows = 32
         };
         var created = await client.CreateAsync(spec);
         Check(created.Pid > 0 && created.State == "running", "real PTY child created");
@@ -145,7 +172,8 @@ static async Task<int> SmokeAsync(string[] args)
         recording = new Recorder(current.ReaderStream);
         await recording.WaitContains("ARG4=" + B64(expectedArgs[4]));
         var output = recording.Text;
-        Check(output.Contains("CWD=" + B64(cwd)), "child working directory preserves spaces");
+        var childCwdReport = Path.Combine(temp, "child-cwd.txt");
+        Check(File.Exists(childCwdReport) && SamePath(File.ReadAllText(childCwdReport), cwd), "child working directory preserves spaces");
         Check(output.Contains("ENV=" + B64("value with spaces 中文")), "inherited environment override survives Unicode and spaces");
         for (var i = 0; i < expectedArgs.Length; i++) Check(output.Contains($"ARG{i}=" + B64(expectedArgs[i])), $"argv[{i}] round trips exactly");
         await Send(current, "hello interactive");
@@ -332,7 +360,12 @@ static async Task CheckUnixExecutableResolutionAsync(SessionClient client, strin
     const string program = "workbench-unix-path-fixture";
     const string marker = "UNIX_EXECUTABLE_FIXTURE_OK";
     var executable = Path.Combine(bin, program);
-    await File.WriteAllTextAsync(executable, "#!/bin/sh\nprintf '%s\\n' '" + marker + "'\nprintf 'FIXTURE_CWD=%s\\n' \"$PWD\"\nexit 23\n", new UTF8Encoding(false));
+    // The cwd is written to a file instead of the terminal: a long macOS temp path would wrap in the
+    // PTY, and $PWD may be the physical path (/private/var) while the launch used the logical one.
+    var reportPath = Path.Combine(cwd, "fixture-cwd.txt");
+    await File.WriteAllTextAsync(executable,
+        "#!/bin/sh\nprintf '%s\\n' '" + marker + "'\nprintf '%s' \"$PWD\" > '" + reportPath.Replace("'", "'\\''") + "'\nexit 23\n",
+        new UTF8Encoding(false));
     File.SetUnixFileMode(executable, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
     var spec = new LaunchSpec
     {
@@ -348,11 +381,12 @@ static async Task CheckUnixExecutableResolutionAsync(SessionClient client, strin
         try
         {
             await recorder.Completion.WaitAsync(TimeSpan.FromSeconds(10));
-            Check(recorder.Text.Contains(marker) && recorder.Text.Contains("FIXTURE_CWD=" + cwd)
+            Check(recorder.Text.Contains(marker) && File.Exists(reportPath) && SamePath(File.ReadAllText(reportPath), cwd)
                 && connection.WaitForExit(1000) && connection.ExitCode == 23, message);
         }
         finally { await recorder.StopAsync(); }
         connection.Dispose();
+        if (File.Exists(reportPath)) File.Delete(reportPath);
         Check(await client.DeleteAsync(session.Id), message + " cleans up exited session");
     }
 
