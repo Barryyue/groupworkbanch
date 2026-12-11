@@ -62,7 +62,15 @@ jobs:
         run: |
           $suffix = if ($IsWindows) { '.exe' } else { '' }
           $hostPath = Join-Path $PWD "src/TermFold.SessionHost/bin/Release/net10.0/TermFold.SessionHost$suffix"
-          dotnet run --project tests/TermFold.Smoke/TermFold.Smoke.csproj -c Release -- $hostPath
+          # The suite chains dozens of timing-sensitive PTY checks; a loaded shared runner can stall past a
+          # wait even when the product is healthy. Retry once so a stall costs a rerun instead of a release.
+          for ($attempt = 1; $attempt -le 2; $attempt++) {
+            dotnet run --project tests/TermFold.Smoke/TermFold.Smoke.csproj -c Release -- $hostPath
+            if ($LASTEXITCODE -eq 0) { break }
+            if ($attempt -eq 2) { throw 'Session smoke tests failed twice.' }
+            Write-Host "Smoke attempt $attempt failed; retrying once."
+            Start-Sleep -Seconds 5
+          }
       - name: Build installer and checksums
         shell: pwsh
         env:

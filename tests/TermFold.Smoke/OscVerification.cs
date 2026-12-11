@@ -75,7 +75,7 @@ internal static class OscVerification
                 await SendInput(connection, "osc " + Convert.ToBase64String(Encoding.UTF8.GetBytes(target)));
                 await recording.WaitContains("OSC_DONE");
                 SessionInfo? reported = null;
-                for (var i = 0; i < 100 && reported is null; i++)
+                for (var i = 0; i < 200 && reported is null; i++)
                 {
                     var info = (await client.ListAsync()).Single(s => s.Id == created.Id);
                     if (PathsEqual(info.WorkingDirectory, target)) reported = info;

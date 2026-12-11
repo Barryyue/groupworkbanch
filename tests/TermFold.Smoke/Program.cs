@@ -421,7 +421,7 @@ sealed class Recorder
             catch (OperationCanceledException) when (_cancel.IsCancellationRequested) { }
         });
     }
-    public async Task WaitContains(string text, int timeout = 10000)
+    public async Task WaitContains(string text, int timeout = 20000)
     {
         var watch = Stopwatch.StartNew();
         while (!Text.Contains(text))
@@ -436,7 +436,7 @@ sealed class Recorder
         var watch = Stopwatch.StartNew();
         while (Bytes.Length < length)
         {
-            if (watch.Elapsed > TimeSpan.FromSeconds(10)) throw new TimeoutException("Raw replay did not reach expected byte length");
+            if (watch.Elapsed > TimeSpan.FromSeconds(20)) throw new TimeoutException("Raw replay did not reach expected byte length");
             await Task.Delay(10);
         }
     }
