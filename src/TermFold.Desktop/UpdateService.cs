@@ -50,7 +50,17 @@ internal sealed class UpdateAsset
     public string Sha256 { get; set; } = "";
     public long Size { get; set; }
 }
-internal sealed record AvailableUpdate(ChannelManifest Manifest, UpdateAsset Asset);
+internal sealed record AvailableUpdate(ChannelManifest Manifest, UpdateAsset Asset)
+{
+    /// <summary>"zip" is applied by the built-in updater; "installer" falls back to a silent setup.exe.</summary>
+    public string Kind => Asset.FileName.EndsWith(".zip", StringComparison.OrdinalIgnoreCase) ? "zip" : "installer";
+}
+
+/// <summary>Download telemetry consumed by the progress window and the status bar entry.</summary>
+internal sealed record UpdateProgress(long Received, long Total, double BytesPerSecond, TimeSpan? Remaining)
+{
+    public double Fraction => Total <= 0 ? 0 : Math.Clamp((double)Received / Total, 0, 1);
+}
 
 internal sealed class UpdateService
 {
@@ -64,6 +74,9 @@ internal sealed class UpdateService
         client.DefaultRequestHeaders.UserAgent.ParseAdd("TermFold/" + AppVersion.Current);
         return client;
     }
+    /// <summary>Runtime prefix the release channel publishes: win, linux or osx plus the process architecture.</summary>
+    internal static string RuntimeName() => (OperatingSystem.IsWindows() ? "win" : OperatingSystem.IsLinux() ? "linux" : OperatingSystem.IsMacOS() ? "osx" : "unsupported")
+        + "-" + RuntimeInformation.ProcessArchitecture.ToString().ToLowerInvariant();
     public async Task<AvailableUpdate?> CheckAsync(string channel, CancellationToken cancellationToken = default)
     {
         if (channel is not ("stable" or "preview")) throw new ArgumentException("未知更新通道。");
@@ -77,8 +90,12 @@ internal sealed class UpdateService
         var manifest = JsonSerializer.Deserialize(await response.Content.ReadAsStringAsync(cancellationToken), UpdateJsonContext.Default.ChannelManifest) ?? throw new InvalidDataException("更新清单为空。");
         if (manifest.SchemaVersion != 1 || manifest.Channel != channel || (channel == "stable" && manifest.Version.Contains('-'))) throw new InvalidDataException("更新清单通道或版本错误。");
         if (AppVersion.Compare(manifest.Version, AppVersion.Current) <= 0) return null;
-        var runtime = (OperatingSystem.IsWindows() ? "win" : OperatingSystem.IsLinux() ? "linux" : "unsupported") + "-" + RuntimeInformation.ProcessArchitecture.ToString().ToLowerInvariant();
-        var asset = manifest.Assets.FirstOrDefault(a => a.Runtime == runtime && (OperatingSystem.IsWindows() ? a.FileName.EndsWith(".exe", StringComparison.Ordinal) : a.FileName.EndsWith(".deb", StringComparison.Ordinal)));
+        var runtime = RuntimeName();
+        // Prefer the self-update payload on Windows; elsewhere the system installer is the safe path.
+        var installerExtension = OperatingSystem.IsWindows() ? ".exe" : OperatingSystem.IsMacOS() ? ".dmg" : ".deb";
+        var asset = manifest.Assets.FirstOrDefault(a => OperatingSystem.IsWindows() && a.Runtime == runtime
+                && a.FileName.EndsWith(".zip", StringComparison.OrdinalIgnoreCase))
+            ?? manifest.Assets.FirstOrDefault(a => a.Runtime == runtime && a.FileName.EndsWith(installerExtension, StringComparison.Ordinal));
         if (asset is null) return null;
         ValidateAsset(asset, manifest.Version);
         return new(manifest, asset);
@@ -90,34 +107,88 @@ internal sealed class UpdateService
         if (!Uri.TryCreate(asset.Url, UriKind.Absolute, out var uri) || uri.Scheme != "https" || uri.Host != "github.com" || !uri.AbsolutePath.StartsWith($"/{Repository}/releases/download/", StringComparison.Ordinal) || !string.IsNullOrEmpty(uri.Query) || !string.IsNullOrEmpty(uri.Fragment)) throw new InvalidDataException("更新包来源错误。");
         if (asset.FileName != Path.GetFileName(asset.FileName) || asset.FileName.IndexOfAny(['/', '\\', ':']) >= 0 || string.IsNullOrWhiteSpace(asset.FileName) || asset.Size <= 0 || asset.Size > 2L * 1024 * 1024 * 1024 || asset.Sha256.Length != 64 || !asset.Sha256.All(Uri.IsHexDigit)) throw new InvalidDataException("更新包元数据错误。");
     }
-    public async Task<string> DownloadAsync(AvailableUpdate update, CancellationToken cancellationToken = default)
+    /// <summary>
+    /// A stable directory per payload, so an interrupted download is resumed from the same ".part"
+    /// file after a restart instead of starting over in a new folder.
+    /// </summary>
+    public static string DownloadDirectory(string version, string fileName)
+    {
+        var key = Convert.ToHexString(SHA256.HashData(System.Text.Encoding.UTF8.GetBytes($"{version}|{fileName}")))[..12].ToLowerInvariant();
+        return Path.Combine(Program.DataDirectory, "Updates", "download-" + key);
+    }
+
+    /// <summary>
+    /// Streams the payload with byte-level progress and resumes a partial download with an HTTP range
+    /// request. The verified file keeps the manifest name; an interrupted download stays as ".part".
+    /// </summary>
+    public async Task<string> DownloadAsync(AvailableUpdate update, IProgress<UpdateProgress>? progress = null,
+        CancellationToken cancellationToken = default, string? directory = null)
     {
         var asset = update.Asset; ValidateAsset(asset, update.Manifest.Version);
-        var directory = Path.Combine(Program.DataDirectory, "Updates", Guid.NewGuid().ToString("N"));
+        directory ??= DownloadDirectory(update.Manifest.Version, asset.FileName);
         Directory.CreateDirectory(directory);
         var path = Path.Combine(directory, asset.FileName);
+        var partial = path + ".part";
         try
         {
-            using var response = await Client.GetAsync(asset.Url, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
-            response.EnsureSuccessStatusCode();
-            if (response.Content.Headers.ContentLength is long size && size != asset.Size) throw new InvalidDataException("更新包长度不符。");
-            await using (var input = await response.Content.ReadAsStreamAsync(cancellationToken))
-            await using (var output = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None, 81920, true))
+            var existing = File.Exists(partial) ? new FileInfo(partial).Length : 0;
+            if (existing >= asset.Size) { File.Delete(partial); existing = 0; }
+            using var request = new HttpRequestMessage(HttpMethod.Get, asset.Url);
+            if (existing > 0) request.Headers.Range = new System.Net.Http.Headers.RangeHeaderValue(existing, null);
+            using var response = await Client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
+            if (response.StatusCode == System.Net.HttpStatusCode.RequestedRangeNotSatisfiable)
             {
-                var buffer = new byte[81920]; long total = 0; int read;
+                File.Delete(partial); existing = 0;
+                return await DownloadAsync(update, progress, cancellationToken, directory);
+            }
+            response.EnsureSuccessStatusCode();
+            var resumed = response.StatusCode == System.Net.HttpStatusCode.PartialContent && existing > 0;
+            if (!resumed) existing = 0;
+            if (resumed && response.Content.Headers.ContentRange?.Length is long declared && declared != asset.Size)
+                throw new InvalidDataException("更新包长度不符。");
+            if (!resumed && response.Content.Headers.ContentLength is long size && size != asset.Size)
+                throw new InvalidDataException("更新包长度不符。");
+            var watch = Stopwatch.StartNew();
+            var received = existing;
+            var reported = TimeSpan.Zero;
+            void Report()
+            {
+                if (progress is null) return;
+                var seconds = watch.Elapsed.TotalSeconds;
+                var speed = seconds > 0.2 ? (received - existing) / seconds : 0;
+                var remaining = speed > 1 ? TimeSpan.FromSeconds((asset.Size - received) / speed) : (TimeSpan?)null;
+                progress.Report(new UpdateProgress(received, asset.Size, speed, remaining));
+            }
+            await using (var input = await response.Content.ReadAsStreamAsync(cancellationToken))
+            await using (var output = new FileStream(partial, resumed ? FileMode.Append : FileMode.Create, FileAccess.Write, FileShare.None, 81920, true))
+            {
+                var buffer = new byte[81920]; int read;
                 while ((read = await input.ReadAsync(buffer, cancellationToken)) > 0)
                 {
-                    total += read; if (total > asset.Size) throw new InvalidDataException("更新包超出声明长度。");
+                    received += read; if (received > asset.Size) throw new InvalidDataException("更新包超出声明长度。");
                     await output.WriteAsync(buffer.AsMemory(0, read), cancellationToken);
+                    // 10 Hz is enough for a progress bar and keeps the UI thread free.
+                    if (progress is not null && watch.Elapsed - reported > TimeSpan.FromMilliseconds(100))
+                    {
+                        reported = watch.Elapsed; Report();
+                    }
                 }
-                if (total != asset.Size) throw new InvalidDataException("更新包下载不完整。");
             }
+            if (received != asset.Size) throw new InvalidDataException("更新包下载不完整。");
+            Report();
+            if (File.Exists(path)) File.Delete(path);
+            File.Move(partial, path);
             await using var file = File.OpenRead(path);
             var hash = Convert.ToHexString(await SHA256.HashDataAsync(file, cancellationToken));
             if (!hash.Equals(asset.Sha256, StringComparison.OrdinalIgnoreCase)) throw new InvalidDataException("更新包 SHA256 校验失败。");
             return path;
         }
-        catch { if (File.Exists(path)) File.Delete(path); throw; }
+        catch
+        {
+            // Keep ".part" so the next attempt can resume; only a verified file is ever trusted.
+            if (File.Exists(path)) File.Delete(path);
+            throw;
+        }
     }
     // Call only from an explicit user action after DownloadAsync succeeds.
     public static void OpenInstaller(string verifiedPath) => Process.Start(new ProcessStartInfo(verifiedPath) { UseShellExecute = true });

@@ -7,6 +7,8 @@ internal sealed class UpdateSettings
 {
     public string Channel { get; set; } = "stable";
     public bool CheckOnStartup { get; set; } = true;
+    /// <summary>Downloads in the background as soon as an update is found; the status bar shows progress.</summary>
+    public bool AutoDownload { get; set; } = true;
     private static string SettingsPath => Path.Combine(Program.DataDirectory, "updates.json");
     public static UpdateSettings Load()
     {

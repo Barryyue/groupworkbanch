@@ -20,10 +20,30 @@ internal static class Program
     internal static readonly System.Diagnostics.Stopwatch BootWatch = System.Diagnostics.Stopwatch.StartNew();
 
     public static bool VerifyMode { get; private set; }
+    /// <summary>Set when this process runs as the updater (started from a copy in the update directory).</summary>
+    internal static UpdateInstallPlan? UpdatePlan { get; private set; }
     [STAThread]
     public static void Main(string[] args)
     {
         VerifyMode = args.Contains("--verify-ui");
+        var planIndex = Array.IndexOf(args, "--apply-update");
+        if (planIndex >= 0)
+        {
+            // Updater mode: this process only replaces files and relaunches.
+            if (planIndex + 1 >= args.Length) { Console.Error.WriteLine("缺少更新计划。"); Environment.ExitCode = 1; return; }
+            try
+            {
+                UpdatePlan = System.Text.Json.JsonSerializer.Deserialize(File.ReadAllText(args[planIndex + 1]),
+                    DesktopJsonContext.Instance.UpdateInstallPlan) ?? throw new InvalidDataException("更新计划为空。");
+                UpdatePlan.Validate();
+            }
+            catch (Exception ex)
+            {
+                Console.Error.WriteLine(ex.Message);
+                Environment.ExitCode = 1;
+                return;
+            }
+        }
         if (args.Contains("--shutdown-host"))
         {
             try { using var client = new SessionClient(CreateSessionClientOptions()); client.ShutdownAsync().GetAwaiter().GetResult(); }
@@ -161,7 +181,8 @@ internal static class Program
                 builder.UseDesktopControls();
                 builder.UseAntDesign(ant => ant.WithDefaultTheme(AntDesignThemes.DaybreakBlue).AddDesktopControls());
                 builder.WithInitialDesignLanguage<AntDesignLanguage>();
-                builder.UseMainWindow(_ => Task.FromResult<Avalonia.Controls.Window>(new MainWindow()));
+                builder.UseMainWindow(_ => Task.FromResult<Avalonia.Controls.Window>(
+                    UpdatePlan is { } plan ? new UpdateInstallWindow(plan) : new MainWindow()));
             }).LogToTrace();
 
         if (!OperatingSystem.IsWindows()) return builder;

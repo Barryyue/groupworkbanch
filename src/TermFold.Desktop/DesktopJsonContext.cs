@@ -12,6 +12,8 @@ namespace TermFold.Desktop;
 [JsonSerializable(typeof(AppSettings))]
 [JsonSerializable(typeof(UiVerificationResult))]
 [JsonSerializable(typeof(AppSettings))]
+[JsonSerializable(typeof(UpdateState))]
+[JsonSerializable(typeof(UpdateInstallPlan))]
 internal partial class DesktopJsonContext : JsonSerializerContext
 {
     public static DesktopJsonContext Instance { get; } = new(new JsonSerializerOptions

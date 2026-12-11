@@ -52,7 +52,7 @@ Name: desktopicon; Description: "Create a desktop shortcut"; Flags: unchecked
 Filename: "{app}\TermFold.exe"; Description: "Launch TermFold"; Flags: nowait postinstall skipifsilent unchecked
 
 [Code]
-function StopInstalledHost(): Boolean;
+function StopInstalledHost(ForceStop: Boolean): Boolean;
 var
   Wmi, Processes, Item, Remaining: Variant;
   I, ExitCode: Integer;
@@ -71,11 +71,12 @@ begin
   for I := 0 to Processes.Count - 1 do begin
     Item := Processes.ItemIndex(I);
     if CompareText(String(Item.ExecutablePath), HostPath) = 0 then begin
-      if IsUninstaller then begin
-        if UninstallSilent then begin Result := False; Exit; end;
-      end else if WizardSilent then begin Result := False; Exit; end;
-      if MsgBox('TermFold has running terminal sessions. Continue to stop them before changing the installation? Session metadata is retained; running commands will end.', mbConfirmation, MB_YESNO) <> IDYES then begin
-        Result := False; Exit;
+      if IsUninstaller and UninstallSilent then begin Result := False; Exit; end;
+      // The app stops its own host before launching a silent install; interactive installs ask.
+      if not ForceStop then begin
+        if MsgBox('TermFold has running terminal sessions. Continue to stop them before changing the installation? Session metadata is retained; running commands will end.', mbConfirmation, MB_YESNO) <> IDYES then begin
+          Result := False; Exit;
+        end;
       end;
       // New versions expose a graceful shutdown command. Older previews require the tree fallback.
       if FileExists(ExpandConstant('{app}\host\shutdown-supported')) then
@@ -109,11 +110,11 @@ end;
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 begin
   Result := '';
-  if not StopInstalledHost() then
+  if not StopInstalledHost(WizardSilent) then
     Result := 'Close TermFold terminal sessions before continuing the installation.';
 end;
 
 function InitializeUninstall(): Boolean;
 begin
-  Result := StopInstalledHost();
+  Result := StopInstalledHost(False);
 end;

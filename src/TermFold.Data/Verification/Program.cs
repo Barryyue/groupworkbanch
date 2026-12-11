@@ -194,4 +194,5 @@ Check(noTrackingStatus.Succeeded && noTrackingStatus.Ahead == 0 && noTrackingSta
 
 await File.WriteAllTextAsync(Path.Combine(root, "results.json"), JsonSerializer.Serialize(new { Passed = checks.Count, Checks = checks, DotnetVersion = dotnet.Version.Version }, new JsonSerializerOptions { WriteIndented = true }));
 await LifecycleVerification.RunAsync(root, Check);
+await UpdateInstallerVerification.RunAsync(root, Check);
 Console.WriteLine($"VERIFIED {checks.Count} checks; evidence: {root}");

@@ -88,14 +88,15 @@
       </Border>
     </Grid>
     <Border Grid.Row="2" Background="{DynamicResource Surface}" BorderBrush="{DynamicResource Line}" BorderThickness="0,1,0,0" Padding="12,0">
-      <Grid ColumnDefinitions="Auto,Auto,*,Auto,Auto" ColumnSpacing="8">
+      <Grid ColumnDefinitions="Auto,Auto,*,Auto,Auto,Auto" ColumnSpacing="8">
         <Button Name="SidebarToggleButton" Classes="status-icon" Click="ToggleSidebarClick" ToolTip.Tip="收起 / 展开左侧面板 · Ctrl+B" AutomationProperties.Name="切换左侧面板"><Path Data="M1,1 H12 V12 H1 Z M4.5,1 V12"/></Button>
         <Button Grid.Column="1" Name="GitStatusButton" Classes="status-button" Padding="5,0" Height="22" MaxWidth="270" VerticalAlignment="Center" Click="GitStatusClick" ToolTip.Tip="Git 分支和工作区状态" AutomationProperties.Name="Git 状态">
           <TextBlock Name="GitStatusLabel" Text="⑂ 正在读取 Git…" TextTrimming="CharacterEllipsis" FontSize="11"/>
         </Button>
         <TextBlock Grid.Column="2" Name="StatusText" Text="正在连接本地会话后台…" VerticalAlignment="Center" FontSize="11" Classes="muted" TextTrimming="CharacterEllipsis"/>
-        <Button Grid.Column="3" Name="InspectorToggleButton" Classes="status-icon" Click="InspectorClick" ToolTip.Tip="切换会话详情面板 · Ctrl+Shift+I" AutomationProperties.Name="切换详情面板"><Path Data="M1,1 H12 V12 H1 Z M1,4.5 H12 M8,4.5 V12"/></Button>
-        <TextBlock Grid.Column="4" Name="HostStatus" Text="● LOCAL HOST · 正在连接" VerticalAlignment="Center" FontSize="10.5" Classes="muted"/>
+        <Button Grid.Column="3" Name="UpdateChip" Classes="update-chip" IsVisible="False" Click="UpdateChipClick" AutomationProperties.Name="更新状态" VerticalAlignment="Center"/>
+        <Button Grid.Column="4" Name="InspectorToggleButton" Classes="status-icon" Click="InspectorClick" ToolTip.Tip="切换会话详情面板 · Ctrl+Shift+I" AutomationProperties.Name="切换详情面板"><Path Data="M1,1 H12 V12 H1 Z M1,4.5 H12 M8,4.5 V12"/></Button>
+        <TextBlock Grid.Column="5" Name="HostStatus" Text="● LOCAL HOST · 正在连接" VerticalAlignment="Center" FontSize="10.5" Classes="muted"/>
       </Grid>
     </Border>
   </Grid>

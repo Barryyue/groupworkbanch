@@ -15,6 +15,7 @@ namespace TermFold.Data;
 [JsonSerializable(typeof(ProjectLaunchPlan))]
 [JsonSerializable(typeof(SessionMetadata))]
 [JsonSerializable(typeof(TermFoldSnapshot))]
+[JsonSerializable(typeof(UpdateInstallPlan))]
 internal partial class DataJsonContext : JsonSerializerContext
 {
     public static DataJsonContext Instance { get; } = new(new JsonSerializerOptions

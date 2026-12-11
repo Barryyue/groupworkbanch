@@ -241,6 +241,100 @@ public sealed partial class MainWindow
                 || AppVersion.Compare("0.1.0-preview.2", "0.1.0-preview.2") != 0)
                 throw new Exception("Update channel repository or version ordering is wrong.");
             checks.Add("Updater targets the renamed repository and orders preview versions");
+            // ---- update flow: status bar entry, non-modal download window, deferred install ----
+            var payloadDirectory = Path.Combine(Program.DataDirectory, "Updates", "simulated");
+            Directory.CreateDirectory(payloadDirectory);
+            var payloadPath = Path.Combine(payloadDirectory, "TermFold-9.9.9-win-x64.zip");
+            using (var zip = System.IO.Compression.ZipFile.Open(payloadPath, System.IO.Compression.ZipArchiveMode.Create))
+            {
+                var entry = zip.CreateEntry("TermFold.exe");
+                using var writer = new StreamWriter(entry.Open());
+                writer.Write("simulated payload");
+            }
+            var payloadSize = new FileInfo(payloadPath).Length;
+            SimulateUpdate("9.9.9", payloadSize, payloadPath);
+            var updateChip = C<Button>("UpdateChip");
+            if (!updateChip.IsVisible || (updateChip.Content?.ToString() ?? "").Contains("9.9.9") != true)
+                throw new Exception($"The status bar did not surface a ready update. visible={updateChip.IsVisible}; text={updateChip.Content}");
+            checks.Add("Status bar surfaces a downloaded, verified update");
+            await Task.Delay(200);
+            using (var chipShot = new RenderTargetBitmap(new Avalonia.PixelSize((int)Bounds.Width, (int)Bounds.Height)))
+            { chipShot.Render(this); chipShot.Save(Path.Combine(output, "update-chip.png"), PngBitmapEncoderOptions.Default); }
+            SimulateUpdate("9.9.9", payloadSize, payloadPath, UpdateStage.Downloading);
+            if ((updateChip.Content?.ToString() ?? "").Contains('%') != true)
+                throw new Exception($"The status bar did not show download progress. text={updateChip.Content}");
+            updateChip.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+            await Task.Delay(250);
+            if (DownloadWindowForTest is not { IsVisible: true } downloadWindow || downloadWindow.IsModal)
+                throw new Exception("Clicking the update entry did not open a non-modal download window.");
+            using (var shot = new RenderTargetBitmap(new Avalonia.PixelSize((int)downloadWindow.Bounds.Width, (int)downloadWindow.Bounds.Height)))
+            { shot.Render(downloadWindow); shot.Save(Path.Combine(output, "update-download.png"), PngBitmapEncoderOptions.Default); }
+            downloadWindow.Hide();
+            checks.Add("Download window is non-modal so it can be hidden while the transfer continues");
+            SimulateUpdate("9.9.9", payloadSize, payloadPath);
+            var prepared = await PrepareInstallAsync(dryRun: true);
+            if (prepared.Plan.Kind != "zip" || prepared.Plan.Version != "9.9.9"
+                || !string.Equals(prepared.Plan.InstallDirectory, Path.TrimEndingDirectorySeparator(Path.GetFullPath(AppContext.BaseDirectory)),
+                    OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal)
+                || prepared.Plan.PayloadPath != payloadPath || File.Exists(prepared.PlanFile) || File.Exists(prepared.RunnerPath))
+                throw new Exception($"The install plan is wrong: kind={prepared.Plan.Kind}; install={prepared.Plan.InstallDirectory}; payload={prepared.Plan.PayloadPath}");
+            checks.Add("Install plan hands the updater the verified payload and this installation directory");
+            _updates.State.Save();
+            var reloadedUpdate = UpdateState.Load();
+            if (!reloadedUpdate.HasVerifiedPayload(AppVersion.Current) || reloadedUpdate.Version != "9.9.9" || reloadedUpdate.Kind != "zip")
+                throw new Exception("A downloaded update did not survive a restart of the app.");
+            checks.Add("A deferred update stays downloaded and installable after a restart");
+            _updates.Skip();
+            UpdateUpdateChip();
+            if (updateChip.IsVisible || UpdateState.Load().SkippedVersion != "9.9.9")
+                throw new Exception("Skipping a version did not hide the entry and persist the decision.");
+            checks.Add("Skipping a version hides the entry and persists the decision");
+            // The updater itself: extract → swap over a fixture installation, and roll back when the
+            // new build cannot start.
+            var fixture = Path.Combine(output, "update-fixture");
+            var fixtureInstall = Path.Combine(fixture, "install");
+            Directory.CreateDirectory(fixtureInstall);
+            File.WriteAllText(Path.Combine(fixtureInstall, "TermFold.exe"), "old-build");
+            File.WriteAllText(Path.Combine(fixtureInstall, "unins000.dat"), "uninstaller");
+            string BuildZip(string name, string build)
+            {
+                var zipPath = Path.Combine(fixture, name);
+                using var zip = System.IO.Compression.ZipFile.Open(zipPath, System.IO.Compression.ZipArchiveMode.Create);
+                void Add(string entryName, string content)
+                {
+                    using var writer = new StreamWriter(zip.CreateEntry(entryName).Open());
+                    writer.Write(content);
+                }
+                Add("TermFold.exe", build);
+                Add("host/TermFold.SessionHost.exe", "new-host");
+                return zipPath;
+            }
+            var firstZip = BuildZip("v2.zip", "v2-build");
+            var firstPlan = new UpdateInstallPlan
+            {
+                Version = "9.9.9", Kind = "zip", InstallDirectory = fixtureInstall, PayloadPath = firstZip,
+                StagingDirectory = Path.Combine(fixture, "staging"), BackupDirectory = Path.Combine(fixture, "backup"),
+                ExecutableName = "TermFold.exe", ParentProcessId = 0, Relaunch = false
+            };
+            if (!await UpdateRunner.ApplyAsync(firstPlan, null))
+                throw new Exception("The updater did not apply a verified zip payload.");
+            if (File.ReadAllText(Path.Combine(fixtureInstall, "TermFold.exe")) != "v2-build"
+                || !File.Exists(Path.Combine(fixtureInstall, "host", "TermFold.SessionHost.exe"))
+                || !File.Exists(Path.Combine(fixtureInstall, "unins000.dat")))
+                throw new Exception("The updater did not replace the installation or preserve the uninstaller.");
+            checks.Add("Updater extracts the payload, swaps it in and keeps the uninstaller");
+            var secondZip = BuildZip("v3.zip", "v3-build");
+            var failingPlan = new UpdateInstallPlan
+            {
+                Version = "9.9.10", Kind = "zip", InstallDirectory = fixtureInstall, PayloadPath = secondZip,
+                StagingDirectory = Path.Combine(fixture, "staging"), BackupDirectory = Path.Combine(fixture, "backup"),
+                ExecutableName = "Missing.exe", ParentProcessId = 0, Relaunch = true
+            };
+            if (await UpdateRunner.ApplyAsync(failingPlan, null))
+                throw new Exception("The updater reported success although the new build could not start.");
+            if (File.ReadAllText(Path.Combine(fixtureInstall, "TermFold.exe")) != "v2-build")
+                throw new Exception("The updater did not roll back to the previous installation.");
+            checks.Add("Updater rolls back when the new build cannot start");
             checks.Add("Stale host version notices are normalized and shown only once per host version");
             checks.Add("F2 renames the terminal, Shift+F2 renames the workspace and shortcuts can be rebound");
             await UntilAsync(() => Task.FromResult(_terminals.ContainsKey(a.Id)));

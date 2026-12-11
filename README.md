@@ -2,7 +2,7 @@
 
 <img src="src/TermFold.Desktop/Assets/app.png" alt="TermFold folded terminal logo" width="96" height="96" />
 
-Cross-platform desktop CLI and AI terminal workspace built with .NET 10, Avalonia 12, official AtomUI NuGet packages, and a persistent isolated PTY host. Windows and Ubuntu 24.04 x64 self-contained builds pass real PTY lifecycle regression. Windows UI acceptance covers 53 scenarios, including failed-process output, host-restart workspace recovery, vector window controls, and workspace-scoped terminal creation. NativeAOT is an opt-in publish mode.
+Cross-platform desktop CLI and AI terminal workspace built with .NET 10, Avalonia 12, official AtomUI NuGet packages, and a persistent isolated PTY host. Windows, Ubuntu 24.04 x64 and macOS (arm64 and x64) self-contained builds pass real PTY lifecycle regression; the Linux build is also validated inside Arch, Fedora, Debian and AlmaLinux containers. Windows UI acceptance covers 60 scenarios, including failed-process output, host-restart workspace recovery, vector window controls, and workspace-scoped terminal creation. NativeAOT is an opt-in publish mode.
 
 ## Run
 
@@ -12,7 +12,7 @@ Requires .NET SDK 10.0.402 and PowerShell 7 (Windows PowerShell is supported on 
 ./scripts/run.ps1
 ```
 
-On Linux, run the desktop project directly with `dotnet run --project src/TermFold.Desktop/TermFold.Desktop.csproj`. Linux launches bash/sh by default and opens project folders with `xdg-open`; a desktop session with Avalonia's native Linux dependencies is required. The app groups terminals under project folders, supports side-by-side Shell/AI CLI sessions, and retains output while navigating. Settings, tool presets, project profiles and window layout persist under the platform's local application-data directory.
+On Linux, run the desktop project directly with `dotnet run --project src/TermFold.Desktop/TermFold.Desktop.csproj`. Linux launches bash/sh by default and opens project folders with `xdg-open`; a desktop session with Avalonia's native Linux dependencies is required. On macOS the packaged `.app` bundle behaves the same way and the terminal host uses the login shell. The app groups terminals under project folders, supports side-by-side Shell/AI CLI sessions, and retains output while navigating. Settings, tool presets, project profiles and window layout persist under the platform's local application-data directory.
 
 ## Build and publish
 
@@ -20,18 +20,20 @@ On Linux, run the desktop project directly with `dotnet run --project src/TermFo
 ./scripts/run.ps1 -Release
 ./scripts/publish.ps1 -Runtime win-x64
 ./scripts/publish.ps1 -Runtime linux-x64 -SelfContained
+./scripts/publish.ps1 -Runtime osx-arm64 -SelfContained
 ```
 
-Publish output is `artifacts/TermFold-<RID>-<mode>`; the script packages the session host under `host`, third-party notices and AtomUI license. Linux managed assets can be cross-published from Windows, but must be launched and exercised on Linux before release. The UI acceptance runner is `./scripts/verify-ui.ps1` and writes evidence under `artifacts/ui-*`.
+Publish output is `artifacts/TermFold-<RID>-<mode>`; the script packages the session host under `host`, third-party notices and AtomUI license. Linux managed assets can be cross-published from Windows, but must be launched and exercised on Linux before release; macOS builds must be produced on macOS. The UI acceptance runner is `./scripts/verify-ui.ps1` and writes evidence under `artifacts/ui-*`.
 
 NativeAOT is opt-in (`-Aot`) and requires the patched .NET 10.0.403 SDK or later; publish on the matching OS (especially Linux, which cannot be cross-AOT-published from Windows):
 
 ```powershell
 ./scripts/publish.ps1 -Runtime win-x64 -Aot
 ./scripts/publish.ps1 -Runtime linux-x64 -Aot
+./scripts/publish.ps1 -Runtime osx-arm64 -Aot
 ```
 
-Protocol, persisted data and update manifests use source-generated JSON metadata. A Windows NativeAOT diagnostic publish on SDK 10.0.402 passed all 24 UI acceptance scenarios with NuGetAudit disabled for that diagnostic run; Serilog emits IL2104. Production AOT scripts require the patched SDK above. Linux NativeAOT has not been validated.
+Protocol, persisted data and update manifests use source-generated JSON metadata. A Windows NativeAOT diagnostic publish on SDK 10.0.402 passed all 24 UI acceptance scenarios with NuGetAudit disabled for that diagnostic run; Serilog emits IL2104. Production AOT scripts require the patched SDK above. Linux and macOS NativeAOT have not been validated.
 
 ## User data and upgrades
 
@@ -80,9 +82,11 @@ A new terminal (`Ctrl+Shift+T` or the command palette) always becomes another pa
 
 Current packaged delivery: **0.1.0-preview.3** ([release notes](https://github.com/Barryyue/termfold/releases/tag/v0.1.0-preview.3)). Current source version: **0.1.0-preview.3**. Final packages live under `artifacts/releases/<version>/packages/`; other build and test directories are not versioned releases. Local delivery notes sit beside the packages; temporary test logs and build outputs are excluded from the cleaned delivery archive. See the [incremental version roadmap](docs/roadmap.md) for planned release contents and the artifact directory convention.
 
-`./scripts/package.ps1 -Runtime win-x64` builds a per-user Inno Setup installer. On Linux, `./scripts/package.ps1 -Runtime linux-x64` builds deb and tar.gz packages. Self-contained packages include .NET and the session host. `-SkipPublish` packages an existing publish directory. Each package has a SHA256 sidecar.
+`./scripts/package.ps1 -Runtime win-x64` builds a per-user Inno Setup installer. On Linux, `./scripts/package.ps1 -Runtime linux-x64` builds deb, rpm, pacman (`.pkg.tar.zst`) and tar.gz packages from one publish; on macOS, `./scripts/package.ps1 -Runtime osx-arm64` builds a `.app` bundle inside a `.dmg` plus a portable tar.gz. Self-contained packages include .NET and the session host. `-SkipPublish` packages an existing publish directory. Each package has a SHA256 sidecar.
 
-Version and update settings select stable or preview (preview builds can switch the channel under Settings → Check for updates); downloads verify repository, version, size and SHA256 before asking to open an installer. Tag-driven GitHub Actions build both platforms and maintain monotonically advancing update channels. See [scripts/RELEASING.md](scripts/RELEASING.md) for the release procedure. WSLg defaults to X11 when available; an explicit `ATOMUI_WINDOWING_PLATFORM` override takes precedence.
+macOS builds are unsigned, so Gatekeeper asks for confirmation on first launch: right-click the app and choose Open, or run `xattr -dr com.apple.quarantine /Applications/TermFold.app` after dragging it out of the disk image.
+
+Version and update settings select stable or preview (preview builds can switch the channel under Settings → Check for updates). Updates run inside the app: a status bar entry shows the available version, the download window reports progress, speed and remaining time and can be sent to the background, and a downloaded package stays installable after a restart or as "install later". Installing stops the session host, exits, swaps the verified payload into place from an updater copy in the data directory, rolls back if the new build cannot start, and reopens the app. Windows releases also ship a `TermFold-<version>-<runtime>.zip` self-update payload; the Inno Setup package is only needed for the first install and for uninstall. Downloads verify repository, version, size and SHA256. Tag-driven GitHub Actions build every platform and maintain monotonically advancing update channels. See [scripts/RELEASING.md](scripts/RELEASING.md) for the release procedure. WSLg defaults to X11 when available; an explicit `ATOMUI_WINDOWING_PLATFORM` override takes precedence.
 
 ## Docs
 
@@ -95,3 +99,14 @@ Version and update settings select stable or preview (preview builds can switch 
 - [docs/remediation-plan.md](docs/remediation-plan.md) — 问题清单与整改方案：按 P0–P3 分级，含代码定位、修复方案与验收标准。
 
 Third-party notices and source attribution: [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
+
+## License
+
+TermFold is free software: you can redistribute it and/or modify it under the terms of the **GNU Lesser General Public License, version 3 or (at your option) any later version** (SPDX: `LGPL-3.0-or-later`).
+
+- [LICENSE](LICENSE) — the GNU Lesser General Public License version 3, including the copyright and warranty notice.
+- [COPYING](COPYING) — the GNU General Public License version 3, whose terms the LGPL incorporates.
+
+This program is distributed in the hope that it will be useful, but **without any warranty**; without even the implied warranty of merchantability or fitness for a particular purpose. See the GNU Lesser General Public License for more details.
+
+TermFold links dynamically against LGPL-3.0 AtomUI assemblies, so the LGPL already governs the combined distribution. Redistributing a modified build must follow the LGPL's source-availability and relinking requirements; the notices for those components are listed in [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).

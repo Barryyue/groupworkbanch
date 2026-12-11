@@ -96,6 +96,7 @@ public sealed partial class MainWindow : Window
         };
         _timer.Tick += async (_, _) => { try { await RefreshAsync(); } catch (Exception ex) { Log.Error(ex, "refresh tick failed"); } };
         _gitTimer.Tick += async (_, _) => { try { await RefreshGitStatusAsync(); } catch (Exception ex) { Log.Error(ex, "git tick failed"); } };
+        InitializeUpdates();
     }
     private async Task InitializeAsync()
     {
@@ -870,17 +871,32 @@ public sealed partial class MainWindow : Window
         restartHost.Click += (_,_) => Avalonia.Threading.Dispatcher.UIThread.Post(async () => { Show(); Activate(); SetPolling(true); await Guard(RestartIdleHostAsync); });
         var settingsItem = new NativeMenuItem("设置");
         settingsItem.Click += (_,_) => Avalonia.Threading.Dispatcher.UIThread.Post(() => { Show(); Activate(); SetPolling(true); SettingsClick(this, new RoutedEventArgs()); });
+        var checkUpdates = new NativeMenuItem("检查更新");
+        checkUpdates.Click += (_,_) => Avalonia.Threading.Dispatcher.UIThread.Post(async () => { Show(); Activate(); SetPolling(true); await CheckForUpdatesAsync(false); });
+        var installUpdate = new NativeMenuItem("安装已下载的更新");
+        installUpdate.Click += (_,_) => Avalonia.Threading.Dispatcher.UIThread.Post(async () => { Show(); Activate(); SetPolling(true); await OfferInstallAsync(); });
         var quit = new NativeMenuItem("退出界面（后台会话继续）");
         quit.Click += (_,_) => Quit();
-        menu.Items.Add(open); menu.Items.Add(newWorkspace); menu.Items.Add(restartHost); menu.Items.Add(settingsItem); menu.Items.Add(new NativeMenuItemSeparator()); menu.Items.Add(quit);
+        menu.Items.Add(open); menu.Items.Add(newWorkspace); menu.Items.Add(restartHost); menu.Items.Add(settingsItem);
+        menu.Items.Add(new NativeMenuItemSeparator());
+        menu.Items.Add(checkUpdates); menu.Items.Add(installUpdate);
+        menu.Items.Add(new NativeMenuItemSeparator()); menu.Items.Add(quit);
         _tray = new TrayIcon { ToolTipText = "TermFold · 终端工作台", Menu = menu };
         var iconPath = Path.Combine(AppContext.BaseDirectory,"Assets","app.ico"); if(File.Exists(iconPath)) { _tray.Icon = new WindowIcon(iconPath); Icon = new WindowIcon(iconPath); }
         _tray.Clicked += (_,_) => { Show(); Activate(); SetPolling(true); }; TrayIcon.SetIcons(Application.Current!,new TrayIcons{_tray});
     }
     private void OnClosing(object? s,WindowClosingEventArgs e)
     {
-        if(!_quitting && _settings.CloseToTray && _tray?.Icon is not null) { e.Cancel = true; Hide(); SetPolling(false); return; }
+        if(!_quitting && _settings.CloseToTray && _tray?.Icon is not null)
+        {
+            e.Cancel = true; Hide();
+            // The download window is owned, so it has to be hidden explicitly; the transfer continues.
+            _downloadWindow?.Hide();
+            SetPolling(false); return;
+        }
         _quitting = true; _timer.Stop(); _gitTimer.Stop(); FlushPendingSettings(); SaveLayout();
+        // An owned window keeps the application alive; it must not outlive the main window.
+        _downloadWindow?.Close(); _downloadWindow = null;
         foreach(var id in _terminals.Keys.ToList()) { ReleaseTerminal(id); }
         _client.Dispose(); _tray?.Dispose();
     }
