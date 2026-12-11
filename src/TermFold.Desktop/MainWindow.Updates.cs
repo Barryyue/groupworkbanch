@@ -113,7 +113,7 @@ public sealed partial class MainWindow
             {
                 if (stage == UpdateStage.Idle) await ConfirmAsync("版本与更新", "当前通道暂无可用更新。当前版本：" + AppVersion.Current);
                 else if (stage == UpdateStage.Failed) await ConfirmAsync("版本与更新", "检查更新失败：" + (_updates.Error ?? "未知错误"));
-                else if (stage == UpdateStage.Available) ShowUpdatePrompt();
+                else if (stage == UpdateStage.Available) await ShowUpdatePromptAsync();
                 return;
             }
             if (stage == UpdateStage.Available)
@@ -127,7 +127,7 @@ public sealed partial class MainWindow
         finally { _checkingUpdates = false; }
     }
 
-    private void ShowUpdatePrompt()
+    private async Task ShowUpdatePromptAsync()
     {
         if (_updates.State.Version is not { } version) return;
         var dialog = new FormDialog("发现新版本");
@@ -136,8 +136,9 @@ public sealed partial class MainWindow
         var skip = new Button { Content = "跳过此版本", Classes = { "flat" }, HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Left };
         skip.Click += (_, _) => { _updates.Skip(); dialog.Close(false); };
         dialog.Fields.Children.Add(skip);
-        dialog.Actions(() => { BeginDownload(); return Task.CompletedTask; }, "下载");
-        _ = dialog.ShowDialog<bool>(this);
+        dialog.Actions(() => Task.CompletedTask, "下载");
+        // Download only after the dialog is gone: a non-modal window opened from a modal one stays behind it.
+        if (await dialog.ShowDialog<bool>(this)) BeginDownload();
     }
 
     private void BeginDownload(bool showWindow = true)
@@ -191,8 +192,9 @@ public sealed partial class MainWindow
         var row = new StackPanel { Orientation = Avalonia.Layout.Orientation.Horizontal, Spacing = 10 };
         row.Children.Add(later); row.Children.Add(skip);
         dialog.Fields.Children.Add(row);
-        dialog.Actions(async () => await InstallAsync(), "立即安装");
-        await dialog.ShowDialog<bool>(this);
+        dialog.Actions(() => Task.CompletedTask, "立即安装");
+        // Install after the dialog is closed, so no modal window is alive while the app exits.
+        if (await dialog.ShowDialog<bool>(this)) await InstallAsync();
     }
 
     /// <summary>Prepares the updater copy, then hands control to it and exits.</summary>
