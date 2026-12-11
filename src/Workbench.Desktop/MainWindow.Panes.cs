@@ -16,10 +16,10 @@ public sealed partial class MainWindow
 {
     private readonly Dictionary<string, Border> _paneBorders = [];
     private readonly Dictionary<string, Grid> _terminalHosts = [];
-    private readonly Dictionary<string, TextBlock> _paneTitles = [];
-    private readonly Dictionary<string, TextBox> _paneTitleEditors = [];
+    private readonly Dictionary<string, TextBox> _paneTitles = [];
     private readonly SemaphoreSlim _createLock = new(1, 1);
     private string _workspaceKey = "";
+    private readonly HashSet<string> _committingTitles = new(StringComparer.Ordinal);
     private readonly SemaphoreSlim _renderLock = new(1, 1);
 
     private void NormalizePanes()
@@ -77,28 +77,34 @@ public sealed partial class MainWindow
         _workspaceKey = ""; SaveLayout();
         _ = RefreshGitStatusAsync(force: true);
     }
-    /// <summary>Inline rename: the pane title becomes an editor instead of opening a dialog.</summary>
+    /// <summary>The pane title is itself the inline editor, so editing never jumps or resizes.</summary>
     internal void BeginPaneTitleEdit(string? sessionId)
     {
-        if (sessionId is null || !_paneTitles.TryGetValue(sessionId, out var title) || !_paneTitleEditors.TryGetValue(sessionId, out var editor)) return;
-        editor.Text = title.Text; title.IsVisible = false; editor.IsVisible = true;
+        if (sessionId is null || !_paneTitles.TryGetValue(sessionId, out var editor)) return;
         editor.Focus(); editor.SelectAll();
     }
     private void CancelPaneTitleEdit(string sessionId)
     {
-        if (!_paneTitleEditors.TryGetValue(sessionId, out var editor)) return;
-        editor.IsVisible = false;
-        if (_paneTitles.TryGetValue(sessionId, out var title)) title.IsVisible = true;
+        if (!_paneTitles.TryGetValue(sessionId, out var editor)) return;
+        editor.Text = _sessions.FirstOrDefault(session => session.Id == sessionId)?.Name ?? editor.Text;
+        FocusActiveTerminal();
     }
     internal async Task CommitPaneTitleAsync(string sessionId, TextBox editor)
     {
-        if (!editor.IsVisible) return;
-        editor.IsVisible = false;
-        if (_paneTitles.TryGetValue(sessionId, out var title)) title.IsVisible = true;
-        var name = editor.Text?.Trim();
-        var session = _sessions.FirstOrDefault(s => s.Id == sessionId);
-        if (string.IsNullOrWhiteSpace(name) || session is null || name == session.Name) return;
-        await Guard(async () => { await _client.RenameAsync(sessionId, name); await RefreshAsync(); });
+        if (!_committingTitles.Add(sessionId)) return;
+        try
+        {
+            var session = _sessions.FirstOrDefault(s => s.Id == sessionId);
+            if (session is null) return;
+            var name = editor.Text?.Trim();
+            if (string.IsNullOrWhiteSpace(name) || name == session.Name)
+            {
+                editor.Text = session.Name;
+                return;
+            }
+            await Guard(async () => { await _client.RenameAsync(sessionId, name); await RefreshAsync(); });
+        }
+        finally { _committingTitles.Remove(sessionId); }
     }    private void FocusActiveTerminal()
     {
         if (_layout.SelectedSessionId is not {} id) return;
@@ -127,7 +133,7 @@ public sealed partial class MainWindow
         foreach (var id in _terminals.Keys.Where(id => !visibleIds.Contains(id)).ToList()) ReleaseTerminal(id);
         _paneBorders.Clear();
         _paneTitles.Clear();
-        _paneTitleEditors.Clear();
+        _paneTitles.Clear();
         area.Children.Clear(); area.ColumnDefinitions = new ColumnDefinitions("*"); area.RowDefinitions = new RowDefinitions("*");
         if (_layout.Panes is null) return;
         area.Children.Add(await BuildPaneAsync(_layout.Panes));
@@ -145,38 +151,22 @@ public sealed partial class MainWindow
             if (id == _layout.SelectedSessionId) border.Classes.Add("active");
             _paneBorders[id] = border;
             var header = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,*,Auto"), Margin = new Thickness(8, 1, 4, 1) };
-            var title = new TextBlock { Text = session.Name, FontSize = 11, Classes = { "pane-caption" },
-                VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis };
-            _paneTitles[id] = title;
-            var editor = new TextBox { IsVisible = false, Classes = { "pane-title" }, MaxWidth = 340 };
-            _paneTitleEditors[id] = editor;
-            // A transparent Border is a reliable hit target; a Button template's transparent
-            // content area was not, which is why clicks on the title used to do nothing.
-            var titleButton = new Border
-            {
-                Child = title, Classes = { "pane-title-hit" }, Background = Avalonia.Media.Brushes.Transparent,
-                Padding = new Thickness(2, 0), VerticalAlignment = VerticalAlignment.Center,
-                Cursor = new Cursor(StandardCursorType.Hand)
-            };
-            ToolTip.SetTip(titleButton, "点击标题或按 F2 重命名此终端");
-            titleButton.AddHandler(PointerPressedEvent, (_, e) =>
-            {
-                if (e.ClickCount != 1) return;
-                e.Handled = true; BeginPaneTitleEdit(id);
-            }, RoutingStrategies.Tunnel);
+            // A single always-present inline editor: clicking puts the caret in place, F2 selects all,
+            // Enter commits, Escape restores. No control swap means no layout jump.
+            var editor = new TextBox { Text = session.Name, Classes = { "pane-title" }, MaxWidth = 420,
+                VerticalAlignment = VerticalAlignment.Center };
+            _paneTitles[id] = editor;
+            ToolTip.SetTip(editor, "点击或按 F2 重命名此终端；Enter 保存，Esc 取消");
             editor.KeyDown += async (_, e) =>
             {
                 if (e.Key == Key.Enter) { e.Handled = true; await CommitPaneTitleAsync(id, editor); }
                 else if (e.Key == Key.Escape) { e.Handled = true; CancelPaneTitleEdit(id); }
             };
             editor.LostFocus += async (_, _) => await CommitPaneTitleAsync(id, editor);
-            // Button and editor share the same header cell; only one is visible, so pointer
-            // hit-testing always lands on the interactive control instead of an overlay Grid.
             var tool = _tools.FirstOrDefault(t => string.Equals(Path.GetFileNameWithoutExtension(t.Executable), Path.GetFileNameWithoutExtension(session.Executable), StringComparison.OrdinalIgnoreCase));
             var dot = new Border { Width = 7, Height = 7, CornerRadius = new CornerRadius(4), Margin = new Thickness(0, 0, 7, 0), VerticalAlignment = VerticalAlignment.Center };
             dot.Background = Color.TryParse(tool?.Color ?? "#7C8CFF", out var color) ? new SolidColorBrush(color) : ResourceBrush("Accent");
             header.Children.Add(dot);
-            Grid.SetColumn(titleButton, 1); header.Children.Add(titleButton);
             Grid.SetColumn(editor, 1); header.Children.Add(editor);
             var menuButton = new Button { Content = new Avalonia.Controls.Shapes.Path { Data = Avalonia.Media.Geometry.Parse("M2,6.5 H2.01 M6.5,6.5 H6.51 M11,6.5 H11.01"), Width = 13, Height = 13, Stretch = Avalonia.Media.Stretch.None, StrokeThickness = 2, StrokeLineCap = Avalonia.Media.PenLineCap.Round }, Classes = { "status-icon" } };
             ToolTip.SetTip(menuButton, "终端操作：重命名、分屏、重启、关闭");
@@ -204,7 +194,7 @@ public sealed partial class MainWindow
                     // The inline title editor owns Enter/Escape while it is open. Tunneling reaches this
                     // pane handler first, so without the guard Enter restarts the exited session (and
                     // Escape closes it) instead of committing or cancelling the rename.
-                    if (_paneTitleEditors.TryGetValue(id, out var inlineEditor) && inlineEditor.IsVisible) return;
+                    if (_paneTitles.TryGetValue(id, out var inlineEditor) && inlineEditor.IsFocused) return;
                     if (e.Key == Key.Enter) { e.Handled = true; await Guard(() => RestartSessionAsync(id)); }
                     else if (e.Key == Key.Escape) { e.Handled = true; await Guard(() => CloseSessionAsync(id)); }
                 }, RoutingStrategies.Tunnel);

@@ -591,7 +591,7 @@ public sealed partial class MainWindow : Window
     {
         if (Session is not { } selected) return Task.CompletedTask;
         // Prefer the inline pane editor; the dialog is only a fallback when no pane is rendered.
-        if (_paneTitleEditors.ContainsKey(selected.Id))
+        if (_paneTitles.ContainsKey(selected.Id))
         {
             ActivatePane(selected.Id);
             BeginPaneTitleEdit(selected.Id);

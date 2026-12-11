@@ -359,10 +359,9 @@ public sealed partial class MainWindow
             if (C<Grid>("TerminalArea").GetVisualDescendants().OfType<Avalonia.Controls.Button>()
                 .Any(button => button.Content?.ToString() == "✎"))
                 throw new Exception("Pane headers still expose a rename button.");
-            var paneTitleButton = _paneBorders[b.Id].GetVisualDescendants().OfType<Avalonia.Controls.Border>()
-                .First(border => border.Classes.Contains("pane-title-hit"));
+            var paneTitleButton = _paneTitles[b.Id];
             BeginPaneTitleEdit(b.Id);
-            if (!_paneTitleEditors.TryGetValue(b.Id, out var inlineEditor) || !inlineEditor.IsVisible)
+            if (!_paneTitles.TryGetValue(b.Id, out var inlineEditor) || !inlineEditor.IsFocused)
                 throw new Exception("Clicking a pane title did not open inline editing.");
             inlineEditor.Text = "就地改名验证";
             await CommitPaneTitleAsync(b.Id, inlineEditor);
@@ -373,7 +372,7 @@ public sealed partial class MainWindow
             // and must leave the live process untouched.
             var livePid = _sessions.First(session => session.Id == b.Id).Pid;
             BeginPaneTitleEdit(b.Id);
-            var enterEditor = _paneTitleEditors[b.Id];
+            var enterEditor = _paneTitles[b.Id];
             enterEditor.Text = "回车提交就地改名";
             enterEditor.RaiseEvent(new KeyEventArgs { RoutedEvent = KeyDownEvent, Key = Key.Enter });
             await Task.Delay(1200);
@@ -387,19 +386,18 @@ public sealed partial class MainWindow
                 throw new Exception("Pane context menu is missing the common terminal commands.");
             checks.Add("Pane title click edits the terminal name inline without a rename button");
             await ExecuteShortcutAsync("session.rename");
-            if (!_paneTitleEditors[b.Id].IsVisible)
+            if (!_paneTitles[b.Id].IsFocused)
                 throw new Exception("F2 did not open the inline pane title editor.");
             using (var editShot = new RenderTargetBitmap(new Avalonia.PixelSize((int)Bounds.Width, (int)Bounds.Height)))
             { editShot.Render(this); editShot.Save(Path.Combine(output, "pane-title-inline.png"), PngBitmapEncoderOptions.Default); }
             CancelPaneTitleEdit(b.Id);
             await RenameSelectedSessionAsync();
-            if (!_paneTitleEditors[b.Id].IsVisible)
+            if (!_paneTitles[b.Id].IsFocused)
                 throw new Exception("The palette rename command did not use the inline editor.");
             CancelPaneTitleEdit(b.Id);
             checks.Add("F2 and the command palette both edit the pane title in place");
             await Task.Delay(150);
-            var inlineTitleButton = _paneBorders[b.Id].GetVisualDescendants().OfType<Avalonia.Controls.Border>()
-                .First(border => border.Classes.Contains("pane-title-hit"));
+            var inlineTitleButton = _paneTitles[b.Id];
             var titlePoint = inlineTitleButton.TranslatePoint(new Avalonia.Point(inlineTitleButton.Bounds.Width / 2, inlineTitleButton.Bounds.Height / 2), this) ?? default;
             var hitControl = this.InputHitTest(titlePoint) as Avalonia.Visual;
             if (hitControl is null || (hitControl != inlineTitleButton && !hitControl.GetVisualAncestors().Contains(inlineTitleButton)))
@@ -530,7 +528,7 @@ public sealed partial class MainWindow
             // handler tunnels before the inline title editor and used to steal both keys, so renaming
             // a restored (exited) terminal restarted or closed it instead of committing the name.
             var renameId = PaneLayout.SessionIds(_layout.Panes).First();
-            if (!_paneTitleEditors.TryGetValue(renameId, out var restoredEditor))
+            if (!_paneTitles.TryGetValue(renameId, out var restoredEditor))
                 throw new Exception("A restored pane did not render an inline title editor.");
             BeginPaneTitleEdit(renameId);
             if (!restoredEditor.IsVisible) throw new Exception("Inline rename did not open in a restored pane.");
@@ -540,7 +538,7 @@ public sealed partial class MainWindow
             var committed = (await _client.ListAsync()).FirstOrDefault(s => s.Id == renameId);
             if (committed is null || committed.Name != "崩溃恢复后就地改名" || committed.State != "exited" || committed.Pid != 0)
                 throw new Exception($"Enter in the inline title editor did not commit in place. name={committed?.Name}; state={committed?.State}; pid={committed?.Pid}");
-            if (!_paneTitleEditors.TryGetValue(renameId, out var escapeEditor))
+            if (!_paneTitles.TryGetValue(renameId, out var escapeEditor))
                 throw new Exception("The renamed pane did not re-render its inline title editor.");
             BeginPaneTitleEdit(renameId);
             escapeEditor.Text = "不应保存";
