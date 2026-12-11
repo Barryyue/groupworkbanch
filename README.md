@@ -72,16 +72,17 @@ A new terminal (`Ctrl+Shift+T` or the command palette) always becomes another pa
 - `Ctrl+Tab`: cycle workspaces.
 - `Ctrl+Shift+T` / `Ctrl+Shift+N`: new terminal in the current workspace / new workspace.
 - `Alt+Shift+Arrow`: resize the closest split along that axis.
-- `Ctrl+Alt+Up/Down`: increase/decrease window opacity; `Ctrl+Alt+0` resets it.\n- `Ctrl+Alt++/-`: increase/decrease terminal background opacity live; `Ctrl+Alt+Shift+0` restores 100%.
+- `Ctrl+Alt+Up/Down`: increase/decrease window opacity; `Ctrl+Alt+0` resets it.
+- `Ctrl+Alt++/-`: increase/decrease terminal background opacity live; `Ctrl+Alt+Shift+0` restores 100%.
 - `Esc`: close a dialog.
 
 ## Installers and updates
 
-Current packaged delivery: **0.1.0-preview.1**. Current source version: **0.1.0-preview.2** (remediation changes; new installers are not yet released). Final packages live under `artifacts/releases/<version>/packages/`; other build and test directories are not versioned releases. Local delivery notes sit beside the packages; temporary test logs and build outputs are excluded from the cleaned delivery archive. See the [incremental version roadmap](docs/roadmap.md) for planned release contents and the artifact directory convention.
+Current packaged delivery: **0.1.0-preview.2** ([release notes](https://github.com/Barryyue/termfold/releases/tag/v0.1.0-preview.2)). Current source version: **0.1.0-preview.2**. Final packages live under `artifacts/releases/<version>/packages/`; other build and test directories are not versioned releases. Local delivery notes sit beside the packages; temporary test logs and build outputs are excluded from the cleaned delivery archive. See the [incremental version roadmap](docs/roadmap.md) for planned release contents and the artifact directory convention.
 
 `./scripts/package.ps1 -Runtime win-x64` builds a per-user Inno Setup installer. On Linux, `./scripts/package.ps1 -Runtime linux-x64` builds deb and tar.gz packages. Self-contained packages include .NET and the session host. `-SkipPublish` packages an existing publish directory. Each package has a SHA256 sidecar.
 
-Version and update settings select stable or preview; downloads verify repository, version, size and SHA256 before asking to open an installer. Tag-driven GitHub Actions build both platforms and maintain monotonically advancing update channels. See [scripts/RELEASING.md](scripts/RELEASING.md) for the release procedure. WSLg defaults to X11 when available; an explicit `ATOMUI_WINDOWING_PLATFORM` override takes precedence.
+Version and update settings select stable or preview (preview builds can switch the channel under Settings → Check for updates); downloads verify repository, version, size and SHA256 before asking to open an installer. Tag-driven GitHub Actions build both platforms and maintain monotonically advancing update channels. See [scripts/RELEASING.md](scripts/RELEASING.md) for the release procedure. WSLg defaults to X11 when available; an explicit `ATOMUI_WINDOWING_PLATFORM` override takes precedence.
 
 ## Docs
 
