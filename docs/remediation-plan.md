@@ -169,7 +169,7 @@ Ctrl+Shift+W（`MainWindow.axaml.cs:513`）和工作区标签上的 × 会直接
 | `GitService.GetDiffAsync` | `GitService.cs` | 未使用，可留给 Diff 预览 |
 | `CommunityToolkit.Mvvm` 包 | `Workbench.Desktop.csproj` | 没有任何引用。随 §3.2 启用，否则移除 |
 | `NewToolSessionAsync` 中的 `first` 变量 | `MainWindow.axaml.cs:374-376` | 无意义的分支，删除 |
-| `UpdateService.Repository = "Barryyue/groupworkbanch"` | `UpdateService.cs:57` | 拼写疑似 `groupworkbench`，并且是旧品牌名。确认实际仓库名后改为常量配置，避免更新通道 404 后被静默吞掉 |
+| `UpdateService.Repository = "Barryyue/termfold"` | `UpdateService.cs:57` | 拼写疑似 `groupworkbench`，并且是旧品牌名。确认实际仓库名后改为常量配置，避免更新通道 404 后被静默吞掉 |
 
 ### 3.2 UI 层结构
 `MainWindow` 拆成 6 个 partial 文件，共约 1,400 行，全部采用 code-behind 并命令式构建控件，状态散落在十几个字段与 `SavedLayout` 中。UI 逻辑只能靠真机 UI 验收脚本测试。

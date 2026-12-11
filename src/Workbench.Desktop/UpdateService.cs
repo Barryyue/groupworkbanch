@@ -54,7 +54,7 @@ internal sealed record AvailableUpdate(ChannelManifest Manifest, UpdateAsset Ass
 
 internal sealed class UpdateService
 {
-    public const string Repository = "Barryyue/groupworkbanch";
+    public const string Repository = "Barryyue/termfold";
     private static readonly HttpClient SharedClient = CreateClient();
     private readonly HttpClient Client;
     internal UpdateService(HttpClient? client = null) => Client = client ?? SharedClient;
