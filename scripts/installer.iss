@@ -23,6 +23,8 @@ OutputBaseFilename=TermFold-{#AppVersion}-{#Runtime}-setup
 Compression=lzma2
 SolidCompression=yes
 WizardStyle=modern
+SetupIconFile=..\src\Workbench.Desktop\Assets\app.ico
+UninstallDisplayName=TermFold
 UninstallDisplayIcon={app}\TermFold.exe
 CloseApplications=yes
 CloseApplicationsFilter=TermFold.exe,Workbench.SessionHost.exe,OpenConsole.exe
@@ -36,8 +38,8 @@ ArchitecturesInstallIn64BitMode=x64compatible
 [Files]
 Source: "{#PublishDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 [Icons]
-Name: "{group}\TermFold"; Filename: "{app}\TermFold.exe"
-Name: "{autodesktop}\TermFold"; Filename: "{app}\TermFold.exe"; Tasks: desktopicon
+Name: "{group}\TermFold"; Filename: "{app}\TermFold.exe"; IconFilename: "{app}\TermFold.exe"
+Name: "{autodesktop}\TermFold"; Filename: "{app}\TermFold.exe"; IconFilename: "{app}\TermFold.exe"; Tasks: desktopicon
 [Tasks]
 Name: desktopicon; Description: "Create a desktop shortcut"; Flags: unchecked
 [Run]

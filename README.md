@@ -78,7 +78,7 @@ A new terminal (`Ctrl+Shift+T` or the command palette) always becomes another pa
 
 ## Installers and updates
 
-Current packaged delivery: **0.1.0-preview.2** ([release notes](https://github.com/Barryyue/termfold/releases/tag/v0.1.0-preview.2)). Current source version: **0.1.0-preview.2**. Final packages live under `artifacts/releases/<version>/packages/`; other build and test directories are not versioned releases. Local delivery notes sit beside the packages; temporary test logs and build outputs are excluded from the cleaned delivery archive. See the [incremental version roadmap](docs/roadmap.md) for planned release contents and the artifact directory convention.
+Current packaged delivery: **0.1.0-preview.3** ([release notes](https://github.com/Barryyue/termfold/releases/tag/v0.1.0-preview.3)). Current source version: **0.1.0-preview.3**. Final packages live under `artifacts/releases/<version>/packages/`; other build and test directories are not versioned releases. Local delivery notes sit beside the packages; temporary test logs and build outputs are excluded from the cleaned delivery archive. See the [incremental version roadmap](docs/roadmap.md) for planned release contents and the artifact directory convention.
 
 `./scripts/package.ps1 -Runtime win-x64` builds a per-user Inno Setup installer. On Linux, `./scripts/package.ps1 -Runtime linux-x64` builds deb and tar.gz packages. Self-contained packages include .NET and the session host. `-SkipPublish` packages an existing publish directory. Each package has a SHA256 sidecar.
 
