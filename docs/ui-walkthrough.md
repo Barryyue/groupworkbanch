@@ -214,6 +214,20 @@
 | 配色预设 id | 首个预设 id 由 `workbench` 改为 `termfold`；旧值不在预设表时回落到同一套颜色，用户无感 |
 
 验证：`dotnet build TermFold.slnx`（Debug/Release）0 警告 0 错误；数据回归 81 项；UI 回归 52 项；PTY 冒烟全部通过；实机启动确认 `TermFold.exe` 拉起的宿主是 `host\TermFold.SessionHost.exe`。
+## CI 抖动：管理管道 reset（0.1.0-preview.6）
+
+现象：Ubuntu runner 上 PTY 冒烟约一半概率失败，失败点随机（`OscVerification` 的 create、burst 回放等），客户端栈固定是 `PipeStream.ReadAsyncCore → IOException: Connection reset by peer`；同一提交重跑即通过。
+
+定位与处理：
+
+| 项 | 说明 |
+|---|---|
+| 触发窗口 | 宿主的监听管道在每次连接后重建（`new NamedPipeServerStream` → `WaitForConnectionAsync` → 交给 `ServeAsync`）。Linux 上这是 Unix domain socket，客户端 connect 可能正好落进旧套接字被替换的瞬间，被内核回 RST（ECONNRESET），而非 EOF/拒绝连接。Windows 命名管道没有这个过程，所以本地 6/6 通过、CI 上两三次一抖。 |
+| 只读请求重试 | `ping`/`list` 在连接重置后重试一次（新建连接、50 ms 间隔），重复执行安全。`EnsureHostAsync` 的探测也因此更稳。 |
+| create 幂等恢复 | 连接重置后先按调用方给定的会话 id 查一次列表：请求可能已经生效、只是回复丢了；直接重发会误报 `already exists`。查到就直接返回，查不到才重发一次。 |
+| 失败可诊断 | 冒烟失败时打印宿主日志尾部（`host.log` 最后 40 行）。之前只有客户端栈，"宿主为什么关连接"无法事后定位。 |
+
+验证：Windows 本地连续 5 轮冒烟全通过、UI 回归 52 项、数据回归 81 项；CI run #24（Ubuntu + Windows 矩阵）通过。注意 0.1.0-preview.5 的安装包仍然可用，本版只影响主机通信的重试与冒烟诊断。
 ## 设置页保存方式评估
 
 - **立即生效**：优点是无需记得保存；缺点是本页有字号、不透明度、环境变量等需要整体校验的输入，逐控件即时写盘会产生大量中间状态，也失去“取消”的语义，主题/快捷键还会被局部改动反复应用。
