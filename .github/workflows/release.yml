@@ -125,10 +125,13 @@ jobs:
           $tag = "v$env:RELEASE_VERSION"
           $packageDirectory = Join-Path $PWD "artifacts/releases/$env:RELEASE_VERSION/packages"
           $files = @(Get-ChildItem $packageDirectory -File | ForEach-Object FullName)
-          $flags = if ($env:CHANNEL -eq 'preview') { @('--prerelease', '--latest=false') } else { @('--latest=false') }
           gh release view $tag --repo $env:GITHUB_REPOSITORY *> $null
           if ($LASTEXITCODE -ne 0) {
-            gh release create $tag --repo $env:GITHUB_REPOSITORY --verify-tag --title "TermFold $env:RELEASE_VERSION" --generate-notes @flags
+            if ($env:CHANNEL -eq 'preview') {
+              gh release create $tag --repo $env:GITHUB_REPOSITORY --verify-tag --title "TermFold $env:RELEASE_VERSION" --generate-notes --prerelease --latest=false
+            } else {
+              gh release create $tag --repo $env:GITHUB_REPOSITORY --verify-tag --title "TermFold $env:RELEASE_VERSION" --generate-notes --latest=false
+            }
             if ($LASTEXITCODE -ne 0) { throw 'Version release creation failed.' }
           }
           gh release upload $tag @files --repo $env:GITHUB_REPOSITORY --clobber
