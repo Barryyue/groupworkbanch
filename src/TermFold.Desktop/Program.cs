@@ -57,9 +57,17 @@ internal static class Program
         Log.Logger = new LoggerConfiguration().WriteTo.File(logPath,
             rollingInterval: RollingInterval.Day, retainedFileCountLimit: 7).CreateLogger();
 
+        if (!SingleInstance.TryAcquire())
+        {
+            // The owning instance was asked to surface itself; this process has nothing left to do.
+            Log.Information("Another TermFold instance owns this data directory; asked it to show.");
+            Log.CloseAndFlush();
+            return;
+        }
+
         try { BuildAvaloniaApp().StartWithClassicDesktopLifetime(args); }
         catch (Exception ex) { Log.Fatal(ex, "Desktop crashed"); throw; }
-        finally { Log.CloseAndFlush(); }
+        finally { SingleInstance.Release(); Log.CloseAndFlush(); }
     }
 
     public static SessionClientOptions CreateSessionClientOptions()

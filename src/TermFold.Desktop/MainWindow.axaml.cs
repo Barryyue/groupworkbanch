@@ -55,6 +55,9 @@ public sealed partial class MainWindow : Window
     private readonly HashSet<string> _restorationHandled = [];
     private readonly List<LaunchSpec> _recentlyClosed = [];
     private TrayIcon? _tray;
+    /// <summary>Windows uses a native Shell_NotifyIcon tray; see <see cref="WindowsTrayIcon"/>.</summary>
+    private WindowsTrayIcon? _windowsTray;
+    private bool HasTray => _windowsTray is not null || _tray?.Icon is not null;
     private ProjectProfile? Project => _projects.FirstOrDefault(p => p.Id == _layout.SelectedProjectId);
     private SessionInfo? Session => _sessions.FirstOrDefault(s => s.Id == _layout.SelectedSessionId);
     private T C<T>(string name) where T : Control => this.FindControl<T>(name)!;
@@ -1050,19 +1053,52 @@ public sealed partial class MainWindow : Window
 
     private void SetupTray()
     {
+        void ShowFromTray() { Show(); WindowState = WindowState.Normal; Activate(); SetPolling(true); }
+        // A second launch asks the owner to surface through SingleInstance instead of opening a rival window.
+        SingleInstance.ShowRequested = ShowFromTray;
+        var iconPath = Path.Combine(AppContext.BaseDirectory, "Assets", "app.ico");
+        var hasIcon = File.Exists(iconPath);
+        if (hasIcon) Icon = new WindowIcon(iconPath);
+        if (OperatingSystem.IsWindows())
+        {
+            // Avalonia draws TrayIcon.Menu with its own presenters (TrayIconImpl.TrayPopupRoot), which this
+            // FluentTheme-free app does not theme: the popup had no size, right-clicking looked dead and the
+            // only quit entry was unreachable. A native Win32 menu needs no app theme.
+            WindowsTrayIcon.TrayEntry Entry(string key, Action action, bool separatorBefore = false) =>
+                new(Localization.Strings.T(key), action, separatorBefore);
+            try
+            {
+                _windowsTray = new WindowsTrayIcon(Localization.Strings.T("Tray.Tooltip"), hasIcon ? iconPath : null, ShowFromTray,
+                [
+                    Entry("Tray.Open", ShowFromTray),
+                    Entry("Tray.NewWorkspace", () => { ShowFromTray(); _ = Guard(NewWorkspaceAsync); }),
+                    Entry("Tray.RestartHost", () => { ShowFromTray(); _ = Guard(RestartIdleHostAsync); }),
+                    Entry("Tray.Settings", () => { ShowFromTray(); SettingsClick(this, new RoutedEventArgs()); }),
+                    Entry("Tray.CheckUpdates", () => { ShowFromTray(); _ = CheckForUpdatesAsync(false); }, separatorBefore: true),
+                    Entry("Tray.InstallUpdate", () => { ShowFromTray(); _ = OfferInstallAsync(); }),
+                    Entry("Tray.Quit", Quit, separatorBefore: true)
+                ]);
+            }
+            catch (Exception ex)
+            {
+                // A tray is a convenience; never let its absence abort start-up.
+                Log.Warning(ex, "Native tray icon unavailable");
+            }
+            return;
+        }
         var menu = new NativeMenu();
         var open = new NativeMenuItem(Localization.Strings.T("Tray.Open"));
-        open.Click += (_,_) => { Show(); WindowState = WindowState.Normal; Activate(); SetPolling(true); };
+        open.Click += (_,_) => ShowFromTray();
         var newWorkspace = new NativeMenuItem(Localization.Strings.T("Tray.NewWorkspace"));
-        newWorkspace.Click += (_,_) => Avalonia.Threading.Dispatcher.UIThread.Post(async () => { Show(); Activate(); SetPolling(true); await Guard(NewWorkspaceAsync); });
+        newWorkspace.Click += (_,_) => Avalonia.Threading.Dispatcher.UIThread.Post(async () => { ShowFromTray(); await Guard(NewWorkspaceAsync); });
         var restartHost = new NativeMenuItem(Localization.Strings.T("Tray.RestartHost"));
-        restartHost.Click += (_,_) => Avalonia.Threading.Dispatcher.UIThread.Post(async () => { Show(); Activate(); SetPolling(true); await Guard(RestartIdleHostAsync); });
+        restartHost.Click += (_,_) => Avalonia.Threading.Dispatcher.UIThread.Post(async () => { ShowFromTray(); await Guard(RestartIdleHostAsync); });
         var settingsItem = new NativeMenuItem(Localization.Strings.T("Tray.Settings"));
-        settingsItem.Click += (_,_) => Avalonia.Threading.Dispatcher.UIThread.Post(() => { Show(); Activate(); SetPolling(true); SettingsClick(this, new RoutedEventArgs()); });
+        settingsItem.Click += (_,_) => Avalonia.Threading.Dispatcher.UIThread.Post(() => { ShowFromTray(); SettingsClick(this, new RoutedEventArgs()); });
         var checkUpdates = new NativeMenuItem(Localization.Strings.T("Tray.CheckUpdates"));
-        checkUpdates.Click += (_,_) => Avalonia.Threading.Dispatcher.UIThread.Post(async () => { Show(); Activate(); SetPolling(true); await CheckForUpdatesAsync(false); });
+        checkUpdates.Click += (_,_) => Avalonia.Threading.Dispatcher.UIThread.Post(async () => { ShowFromTray(); await CheckForUpdatesAsync(false); });
         var installUpdate = new NativeMenuItem(Localization.Strings.T("Tray.InstallUpdate"));
-        installUpdate.Click += (_,_) => Avalonia.Threading.Dispatcher.UIThread.Post(async () => { Show(); Activate(); SetPolling(true); await OfferInstallAsync(); });
+        installUpdate.Click += (_,_) => Avalonia.Threading.Dispatcher.UIThread.Post(async () => { ShowFromTray(); await OfferInstallAsync(); });
         var quit = new NativeMenuItem(Localization.Strings.T("Tray.Quit"));
         quit.Click += (_,_) => Quit();
         menu.Items.Add(open); menu.Items.Add(newWorkspace); menu.Items.Add(restartHost); menu.Items.Add(settingsItem);
@@ -1070,12 +1106,12 @@ public sealed partial class MainWindow : Window
         menu.Items.Add(checkUpdates); menu.Items.Add(installUpdate);
         menu.Items.Add(new NativeMenuItemSeparator()); menu.Items.Add(quit);
         _tray = new TrayIcon { ToolTipText = Localization.Strings.T("Tray.Tooltip"), Menu = menu };
-        var iconPath = Path.Combine(AppContext.BaseDirectory,"Assets","app.ico"); if(File.Exists(iconPath)) { _tray.Icon = new WindowIcon(iconPath); Icon = new WindowIcon(iconPath); }
-        _tray.Clicked += (_,_) => { Show(); Activate(); SetPolling(true); }; TrayIcon.SetIcons(Application.Current!,new TrayIcons{_tray});
+        if (hasIcon) { _tray.Icon = new WindowIcon(iconPath); }
+        _tray.Clicked += (_,_) => ShowFromTray(); TrayIcon.SetIcons(Application.Current!,new TrayIcons{_tray});
     }
     private void OnClosing(object? s,WindowClosingEventArgs e)
     {
-        if(!_quitting && _settings.CloseToTray && _tray?.Icon is not null)
+        if(!_quitting && _settings.CloseToTray && HasTray)
         {
             e.Cancel = true; Hide();
             // The download window is owned, so it has to be hidden explicitly; the transfer continues.
@@ -1086,7 +1122,10 @@ public sealed partial class MainWindow : Window
         // An owned window keeps the application alive; it must not outlive the main window.
         _downloadWindow?.CloseForReal(); _downloadWindow = null;
         foreach(var id in _terminals.Keys.ToList()) { ReleaseTerminal(id); }
-        _client.Dispose(); _tray?.Dispose();
+        _client.Dispose();
+        SingleInstance.ShowRequested = null;
+        if (OperatingSystem.IsWindows()) _windowsTray?.Dispose();
+        _tray?.Dispose();
     }
     /// <summary>Stops the 3s/15s polling while the window lives in the tray, and resumes on show.</summary>
     internal void SetPolling(bool enabled)
