@@ -346,7 +346,8 @@ public sealed partial class MainWindow
             (Localization.Strings.T("Palette.SaveLayout"),SaveLayoutTemplateDialogAsync),
             (Localization.Strings.T("Palette.ApplyLayout"),ApplyLayoutTemplateDialogAsync),
             (Localization.Strings.T("Palette.ExplorerMenu"),ToggleExplorerContextMenuAsync),
-            (Localization.Strings.T("Palette.Quit"),() => { Quit(); return Task.CompletedTask; })
+            (Localization.Strings.T("Palette.Quit"),() => { Quit(); return Task.CompletedTask; }),
+            (Localization.Strings.T("Palette.QuitAll"),QuitAllAsync)
         };
         actions.AddRange(_sessions.Select(session => (Localization.Strings.F("Palette.SwitchSession", session.Name),(Func<Task>)(() => SelectSessionAsync(session)))));
         actions.AddRange(_layout.WorkspaceTabs.Select(workspace => (Localization.Strings.F("Palette.SwitchWorkspace", workspace.Name),(Func<Task>)(() => SelectWorkspaceAsync(workspace)))));

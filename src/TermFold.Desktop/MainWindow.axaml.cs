@@ -1076,7 +1076,8 @@ public sealed partial class MainWindow : Window
                     Entry("Tray.Settings", () => { ShowFromTray(); SettingsClick(this, new RoutedEventArgs()); }),
                     Entry("Tray.CheckUpdates", () => { ShowFromTray(); _ = CheckForUpdatesAsync(false); }, separatorBefore: true),
                     Entry("Tray.InstallUpdate", () => { ShowFromTray(); _ = OfferInstallAsync(); }),
-                    Entry("Tray.Quit", Quit, separatorBefore: true)
+                    Entry("Tray.Quit", Quit, separatorBefore: true),
+                    Entry("Tray.QuitAll", () => _ = QuitAllAsync())
                 ]);
             }
             catch (Exception ex)
@@ -1101,10 +1102,12 @@ public sealed partial class MainWindow : Window
         installUpdate.Click += (_,_) => Avalonia.Threading.Dispatcher.UIThread.Post(async () => { ShowFromTray(); await OfferInstallAsync(); });
         var quit = new NativeMenuItem(Localization.Strings.T("Tray.Quit"));
         quit.Click += (_,_) => Quit();
+        var quitAll = new NativeMenuItem(Localization.Strings.T("Tray.QuitAll"));
+        quitAll.Click += (_,_) => Avalonia.Threading.Dispatcher.UIThread.Post(async () => await QuitAllAsync());
         menu.Items.Add(open); menu.Items.Add(newWorkspace); menu.Items.Add(restartHost); menu.Items.Add(settingsItem);
         menu.Items.Add(new NativeMenuItemSeparator());
         menu.Items.Add(checkUpdates); menu.Items.Add(installUpdate);
-        menu.Items.Add(new NativeMenuItemSeparator()); menu.Items.Add(quit);
+        menu.Items.Add(new NativeMenuItemSeparator()); menu.Items.Add(quit); menu.Items.Add(quitAll);
         _tray = new TrayIcon { ToolTipText = Localization.Strings.T("Tray.Tooltip"), Menu = menu };
         if (hasIcon) { _tray.Icon = new WindowIcon(iconPath); }
         _tray.Clicked += (_,_) => ShowFromTray(); TrayIcon.SetIcons(Application.Current!,new TrayIcons{_tray});
@@ -1154,6 +1157,22 @@ public sealed partial class MainWindow : Window
         }
     }
     private void Quit() { _quitting = true; Close(); }
+
+    /// <summary>
+    /// Leaves nothing behind: stops the session host (which ends the PTY processes) before the UI quits.
+    /// "Quit UI" keeps background sessions alive; this is the entry for a real exit.
+    /// </summary>
+    internal async Task QuitAllAsync()
+    {
+        if (!await ConfirmCloseSessionsAsync(_sessions.Where(s => s.State == "running").Select(s => s.Id)))
+        {
+            Log.Information("Quit all cancelled by the running-session prompt");
+            return;
+        }
+        Log.Information("Quitting everything: stopping the session host and closing the window");
+        await ShutdownHostForUpdateAsync();
+        Quit();
+    }
     /// <summary>
     /// Avalonia only has to hand us an alpha-capable surface. The blur itself is requested from DWM (see
     /// <see cref="WindowsBackdrop"/>), because the compositor's own material is built from the desktop

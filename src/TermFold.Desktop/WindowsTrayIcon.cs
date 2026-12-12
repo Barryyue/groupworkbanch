@@ -77,6 +77,7 @@ internal sealed class WindowsTrayIcon : IDisposable
         _taskbarCreated = RegisterWindowMessageW("TaskbarCreated");
 
         _menu = CreatePopupMenu();
+        var labels = new List<string>();
         uint id = 1;
         foreach (var entry in entries)
         {
@@ -84,8 +85,10 @@ internal sealed class WindowsTrayIcon : IDisposable
             if (entry.Label is null) continue;
             AppendMenuW(_menu, MF_STRING, (UIntPtr)id, entry.Label);
             _commands[id] = entry.Action!;
+            labels.Add(entry.Label);
             id++;
         }
+        Serilog.Log.Information("Tray menu: {Count} entries ({Labels})", labels.Count, string.Join(" | ", labels));
         _icon = LoadImageW(IntPtr.Zero, iconPath is null ? null : Path.GetFullPath(iconPath), IMAGE_ICON, 0, 0,
             LR_LOADFROMFILE | LR_DEFAULTSIZE);
         if (_icon == IntPtr.Zero) _icon = LoadIconW(IntPtr.Zero, IdcArrow);
