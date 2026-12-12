@@ -8,8 +8,8 @@
 
 .NET 10 · Avalonia 12 · official AtomUI 6.3.3 (Ant Design tokens, zero FluentTheme) · isolated PTY host
 
-[![Validate](https://github.com/Barryyue/TermFold/actions/workflows/ci.yml/badge.svg)](https://github.com/Barryyue/TermFold/actions/workflows/ci.yml)
-[![Release](https://img.shields.io/github/v/release/Barryyue/TermFold?label=release)](https://github.com/Barryyue/TermFold/releases/latest)
+[![Validate](https://github.com/AtomUICommunity/TermFold/actions/workflows/ci.yml/badge.svg)](https://github.com/AtomUICommunity/TermFold/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/AtomUICommunity/TermFold?label=release)](https://github.com/AtomUICommunity/TermFold/releases/latest)
 [![License](https://img.shields.io/badge/license-LGPL--3.0--or--later-blue)](LICENSE)
 
 **[English](#english) · [简体中文](#简体中文)**
@@ -57,7 +57,7 @@ Everything from 0.2.x is still here: AtomUI-native dialogs and five token-driven
 | Ubuntu 24.04 / Debian / Fedora / RHEL / Arch | `.deb`, `.rpm`, `.pkg.tar.zst`, portable `.tar.gz` |
 | macOS 12+ | `.dmg` (arm64 / x64) or portable `.tar.gz` |
 
-Download from [Releases](https://github.com/Barryyue/TermFold/releases/latest); each asset ships a `.sha256`. The app checks the stable channel (`stable.json` on the `channel-stable` release) and can download, verify (ECDSA-signed manifest + SHA-256) and install updates itself. macOS builds are unsigned: right-click → Open, or `xattr -dr com.apple.quarantine`.
+Download from [Releases](https://github.com/AtomUICommunity/TermFold/releases/latest); each asset ships a `.sha256`. The app checks the stable channel (`stable.json` on the `channel-stable` release) and can download, verify (ECDSA-signed manifest + SHA-256) and install updates itself. macOS builds are unsigned: right-click → Open, or `xattr -dr com.apple.quarantine`.
 
 ### Build and test
 
@@ -138,7 +138,7 @@ dotnet run --project tests/TermFold.Smoke/TermFold.Smoke.csproj -c Release -- "$
 | Ubuntu 24.04 / Debian / Fedora / RHEL / Arch | `.deb`、`.rpm`、`.pkg.tar.zst`、便携 `.tar.gz` |
 | macOS 12+ | `.dmg`（arm64 / x64）或便携 `.tar.gz` |
 
-从 [Releases](https://github.com/Barryyue/TermFold/releases/latest) 下载，每个包都附 `.sha256`。应用会检查 stable 通道（`channel-stable` 发布里的 `stable.json`），可自行下载、校验（ECDSA 签名清单 + SHA-256）并安装更新。macOS 包未签名：右键「打开」，或执行 `xattr -dr com.apple.quarantine`。
+从 [Releases](https://github.com/AtomUICommunity/TermFold/releases/latest) 下载，每个包都附 `.sha256`。应用会检查 stable 通道（`channel-stable` 发布里的 `stable.json`），可自行下载、校验（ECDSA 签名清单 + SHA-256）并安装更新。macOS 包未签名：右键「打开」，或执行 `xattr -dr com.apple.quarantine`。
 
 ### 快捷键
 

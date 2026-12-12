@@ -88,8 +88,15 @@ internal sealed record UpdateProgress(long Received, long Total, double BytesPer
 
 internal sealed class UpdateService
 {
-    /// <summary>Canonical owner/repository. Comparisons are case-insensitive because GitHub names are.</summary>
-    public const string Repository = "Barryyue/TermFold";
+    /// <summary>Canonical owner/repository used to build channel and asset URLs.</summary>
+    public const string Repository = "AtomUICommunity/TermFold";
+    /// <summary>
+    /// Every owner/repository this app accepts in a manifest. GitHub is case-insensitive and the project
+    /// moved from Barryyue/TermFold to AtomUICommunity/TermFold, so manifests published before the move
+    /// still point at the old path; both have to keep working or an installed app would reject its own
+    /// update. The manifest's own signature and SHA-256 are what actually guard the payload.
+    /// </summary>
+    private static readonly string[] AcceptedRepositories = ["AtomUICommunity/TermFold", "Barryyue/TermFold"];
     private static readonly HttpClient SharedClient = CreateClient();
     private readonly HttpClient Client;
     internal UpdateService(HttpClient? client = null) => Client = client ?? SharedClient;
@@ -160,10 +167,13 @@ internal sealed class UpdateService
     internal static void ValidateAsset(UpdateAsset asset, string version)
     {
         const StringComparison pathComparison = StringComparison.OrdinalIgnoreCase;
-        var expected = $"/{Repository}/releases/download/v{version}/{asset.FileName}";
-        if (!Uri.TryCreate(asset.Url, UriKind.Absolute, out var boundUri) || !boundUri.AbsolutePath.Equals(expected, pathComparison) || !asset.FileName.StartsWith($"TermFold-{version}-{asset.Runtime}", StringComparison.Ordinal))
+        if (!Uri.TryCreate(asset.Url, UriKind.Absolute, out var uri)
+            || !AcceptedRepositories.Any(repository => uri.AbsolutePath.Equals($"/{repository}/releases/download/v{version}/{asset.FileName}", pathComparison))
+            || !asset.FileName.StartsWith($"TermFold-{version}-{asset.Runtime}", StringComparison.Ordinal))
             throw new UpdateException(UpdateErrorCodes.PackageVersionMismatch, "Update package does not match manifest version.");
-        if (!Uri.TryCreate(asset.Url, UriKind.Absolute, out var uri) || uri.Scheme != "https" || !uri.Host.Equals("github.com", StringComparison.OrdinalIgnoreCase) || !uri.AbsolutePath.StartsWith($"/{Repository}/releases/download/", pathComparison) || !string.IsNullOrEmpty(uri.Query) || !string.IsNullOrEmpty(uri.Fragment))
+        if (uri.Scheme != "https" || !uri.Host.Equals("github.com", StringComparison.OrdinalIgnoreCase)
+            || !AcceptedRepositories.Any(repository => uri.AbsolutePath.StartsWith($"/{repository}/releases/download/", pathComparison))
+            || !string.IsNullOrEmpty(uri.Query) || !string.IsNullOrEmpty(uri.Fragment))
             throw new UpdateException(UpdateErrorCodes.PackageSourceInvalid, "Update package source URL is invalid.");
         if (asset.FileName != Path.GetFileName(asset.FileName) || asset.FileName.IndexOfAny(['/', '\\', ':']) >= 0 || string.IsNullOrWhiteSpace(asset.FileName) || asset.Size <= 0 || asset.Size > 2L * 1024 * 1024 * 1024 || asset.Sha256.Length != 64 || !asset.Sha256.All(Uri.IsHexDigit))
             throw new UpdateException(UpdateErrorCodes.PackageMetadataInvalid, "Update package metadata is invalid.");

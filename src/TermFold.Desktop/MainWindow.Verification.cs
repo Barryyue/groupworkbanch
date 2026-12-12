@@ -217,13 +217,13 @@ public sealed partial class MainWindow
                 || NeedsHostVersionNotice("0.1.0-preview.2", "0.1.0-preview.2", null)
                 || NeedsHostVersionNotice("0.1.0-preview.1", "0.1.0-preview.2", "0.1.0-preview.1"))
                 throw new Exception("Host version notices are not normalized or deduplicated correctly.");
-            if (UpdateService.Repository != "Barryyue/TermFold"
+            if (UpdateService.Repository != "AtomUICommunity/TermFold"
                 || AppVersion.Compare("0.1.0-preview.2", "0.1.0-preview.1") <= 0
                 || AppVersion.Compare("0.1.0-preview.2", "0.1.0-preview.2") != 0)
                 throw new Exception("Update channel repository or version ordering is wrong.");
-            checks.Add("Updater targets the renamed repository and orders preview versions");
-            // The repository was renamed (termfold -> TermFold) after manifests were already published;
-            // a case-sensitive path comparison rejected every real manifest with "更新包与版本不匹配".
+            checks.Add("Updater targets the current repository and orders preview versions");
+            // The project was renamed (termfold -> TermFold) and later moved to AtomUICommunity while
+            // manifests were already published, so every historical owner/repository slug validates.
             var assetVersion = "0.1.0-preview.99";
             var assetRuntime = UpdateService.RuntimeName();
             var assetName = $"TermFold-{assetVersion}-{assetRuntime}.zip";
@@ -232,13 +232,14 @@ public sealed partial class MainWindow
                 Runtime = assetRuntime, FileName = assetName, Size = 1024, Sha256 = new string('a', 64),
                 Url = $"https://github.com/{repository}/releases/download/v{assetVersion}/{assetName}"
             };
+            UpdateService.ValidateAsset(AssetFrom("AtomUICommunity/TermFold"), assetVersion);
             UpdateService.ValidateAsset(AssetFrom("Barryyue/TermFold"), assetVersion);
             UpdateService.ValidateAsset(AssetFrom("barryyue/termfold"), assetVersion);
             var foreignRejected = false;
             try { UpdateService.ValidateAsset(AssetFrom("someone/else"), assetVersion); }
             catch (UpdateException) { foreignRejected = true; }
             if (!foreignRejected) throw new Exception("A manifest from another repository was accepted.");
-            checks.Add("Update manifests validate whatever the repository name casing is");
+            checks.Add("Update manifests validate under every repository name the project has used");
             using (var signer = System.Security.Cryptography.ECDsa.Create(System.Security.Cryptography.ECCurve.NamedCurves.nistP256))
             {
                 var pubPem = signer.ExportSubjectPublicKeyInfoPem();
