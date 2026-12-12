@@ -92,36 +92,36 @@ public sealed partial class MainWindow
 
         if (Project is null)
         {
-            label.Text = "⑂ 选择项目";
-            ToolTip.SetTip(button, "选择项目后显示 Git 分支和工作区状态。");
-            C<TextBlock>("GitText").Text = "请先选择一个项目。";
+            label.Text = Localization.Strings.T("Git.SelectProject");
+            ToolTip.SetTip(button, Localization.Strings.T("Git.SelectProjectTip"));
+            C<TextBlock>("GitText").Text = Localization.Strings.T("Git.SelectProjectDetail");
             return;
         }
         if (_gitStatus is not { Succeeded: true } status)
         {
-            label.Text = _gitStatusError is null ? "⑂ 正在读取 Git…" : "⑂ Git 不可用";
+            label.Text = _gitStatusError is null ? Localization.Strings.T("Status.ReadingGit") : Localization.Strings.T("Git.Unavailable");
             var directory = _gitStatusDirectory ?? ResolveGitStatusDirectory();
             ToolTip.SetTip(button, _gitStatusError is null
-                ? $"正在读取当前终端目录的 Git 状态：{directory}"
-                : $"Git 状态读取失败：{_gitStatusError}\n目录：{directory}\n点击重试并查看详情。");
+                ? Localization.Strings.F("Git.ReadingDirTip", directory)
+                : Localization.Strings.F("Git.FailedTip", _gitStatusError ?? "", directory));
             C<TextBlock>("GitText").Text = _gitStatusError is null
-                ? $"正在读取 Git 状态…\n目录：{directory}"
+                ? Localization.Strings.F("Git.ReadingDetail", directory)
                 : $"{_gitStatusError}\n目录：{directory}";
             return;
         }
 
-        var branch = status.IsDetached ? "detached HEAD" : status.Branch ?? "未知分支";
-        var changes = status.Entries.Count == 0 ? "✓ 干净" : $"{status.Entries.Count} 项变更";
+        var branch = status.IsDetached ? "detached HEAD" : status.Branch ?? Localization.Strings.T("Git.UnknownBranch");
+        var changes = status.Entries.Count == 0 ? Localization.Strings.T("Git.Clean") : Localization.Strings.F("Git.Changes", status.Entries.Count);
         var tracking = status.Ahead > 0 || status.Behind > 0
             ? $"  ↑{status.Ahead} ↓{status.Behind}"
             : "";
-        label.Text = $"⑂ {branch}  ·  {changes}{tracking}";
-        var detail = $"分支：{branch}\n工作区：{changes}\n目录：{_gitStatusDirectory}" +
-            (status.Ahead > 0 || status.Behind > 0 ? $"\n远端：领先 {status.Ahead} · 落后 {status.Behind}" : "") +
+        label.Text = $"{branch} · {changes}{tracking}";
+        var detail = Localization.Strings.F("Git.Detail", branch, changes, _gitStatusDirectory) +
+            (status.Ahead > 0 || status.Behind > 0 ? Localization.Strings.F("Git.AheadBehind", status.Ahead, status.Behind) : "") +
             (status.Entries.Count == 0 ? "" : "\n" + string.Join('\n', status.Entries.Take(80).Select(entry =>
                 $"{entry.IndexStatus}{entry.WorkTreeStatus} {entry.Path}" + (entry.OriginalPath is null ? "" : $" ← {entry.OriginalPath}")))) +
-            (status.Truncated ? "\n状态输出已截断。" : "");
-        ToolTip.SetTip(button, detail + "\n点击打开 Git 工作区详情并刷新。");
+            (status.Truncated ? Localization.Strings.T("Git.Truncated") : "");
+        ToolTip.SetTip(button, detail + Localization.Strings.T("Git.ClickTip"));
         C<TextBlock>("GitText").Text = detail;
     }
 

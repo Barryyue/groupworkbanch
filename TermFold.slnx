@@ -1,5 +1,6 @@
 <Solution>
   <Folder Name="/src/">
+    <Project Path="src/TermFold.Cli/TermFold.Cli.csproj" />
     <Project Path="src/TermFold.Data/TermFold.Data.csproj" />
     <Project Path="src/TermFold.Desktop/TermFold.Desktop.csproj" />
     <Project Path="src/TermFold.Protocol/TermFold.Protocol.csproj" />

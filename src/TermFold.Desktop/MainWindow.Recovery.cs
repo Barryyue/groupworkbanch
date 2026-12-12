@@ -28,18 +28,18 @@ public sealed partial class MainWindow
             var appVersion = NormalizeVersion(current);
             if (!NeedsHostVersionNotice(hostVersion, appVersion, _notifiedHostVersion)) return;
             _notifiedHostVersion = hostVersion;
-            var detail = $"后台 {hostVersion ?? "未知"}，界面 {appVersion ?? "未知"}";
+            var detail = Localization.Strings.F("Recovery.StaleHostDetail", hostVersion ?? Localization.Strings.T("Pane.Menu.UnknownExit"), appVersion ?? Localization.Strings.T("Pane.Menu.UnknownExit"));
             // The host outlives the UI on purpose (tray close keeps sessions), so an idle host left over
             // from a previous build is replaced automatically; running sessions defer it until they exit.
             if (_sessions.All(session => session.State != "running"))
             {
-                Notice($"检测到上一个版本的后台（{detail}），正在切换后台并保留历史会话…");
+                Notice(Localization.Strings.F("Recovery.SwitchingHost", detail));
                 await RestartIdleHostAsync();
             }
             else
             {
                 _pendingHostUpdate = true;
-                Notice($"检测到上一个版本的后台（{detail}）。结束所有终端后会自动切换后台。");
+                Notice(Localization.Strings.F("Recovery.DeferredHostSwitch", detail));
             }
         }
         catch (Exception ex) { Serilog.Log.Warning(ex, "Host version check failed"); }
@@ -47,7 +47,7 @@ public sealed partial class MainWindow
 
     private async Task RestartIdleHostAsync()
     {
-        if (_sessions.Any(s => s.State == "running")) { Notice("后台仍有运行中的终端，请先结束进程再重启后台。"); return; }
+        if (_sessions.Any(s => s.State == "running")) { Notice(Localization.Strings.T("Recovery.RunningStopsRestart")); return; }
         await _refreshGate.WaitAsync();
         try
         {
@@ -77,18 +77,24 @@ public sealed partial class MainWindow
         {
             foreach (var session in restored)
             {
-                try { await RestartSessionCoreAsync(session.Id); }
+                try { await RestartSessionCoreAsync(session.Id, resume: session.Launch.ResumeArguments.Count > 0); }
                 catch (Exception ex) { ShowError(ex); }
             }
             _sessions = (await _client.ListAsync()).ToList();
         }
         else if (_settings.RestoreOnHostRestart == "ask")
-            Notice($"检测到 {restored.Length} 个可恢复会话。在窗格内按 Enter，或侧栏工作区右键「全部重启此工作区」。");
+            Notice(Localization.Strings.F("Recovery.RestoredNotice", restored.Length));
     }
 
-    private async Task RestartSessionCoreAsync(string id)
+    private async Task RestartSessionCoreAsync(string id, bool resume = false)
     {
-        var restarted = await _client.RestartAsync(id);
+        var target = _sessions.FirstOrDefault(s => s.Id == id);
+        if (resume && target is not null && target.Launch.ResumeArguments.Count == 0)
+        {
+            Notice(Localization.Strings.T("Recovery.NoResumeFallback"));
+            resume = false;
+        }
+        var restarted = await _client.RestartAsync(id, resume ? "resume" : "original");
         _restorationHandled.Remove(id);
         ReleaseTerminal(id);
         var index = _sessions.FindIndex(s => s.Id == id);
@@ -96,15 +102,15 @@ public sealed partial class MainWindow
         _workspaceKey = "";
     }
 
-    private async Task RestartSessionAsync(string id)
+    private async Task RestartSessionAsync(string id, bool resume = false)
     {
         if (_sessions.Any(s => s.Id == id && s.State == "running")
-            && !await ConfirmAsync("重启终端", "重启将结束当前进程，并按保存的启动配置重新运行。")) return;
+            && !await ConfirmAsync(Localization.Strings.T(resume ? "Recovery.ResumeTitle" : "Recovery.RestartTitle"), Localization.Strings.T(resume ? "Recovery.ResumeConfirm" : "Recovery.RestartConfirm"))) return;
         await _createLock.WaitAsync();
         await _refreshGate.WaitAsync();
         try
         {
-            await RestartSessionCoreAsync(id);
+            await RestartSessionCoreAsync(id, resume);
             RenderNavigation(); await RenderWorkspaceAsync();
         }
         finally { _refreshGate.Release(); _createLock.Release(); }
@@ -113,7 +119,7 @@ public sealed partial class MainWindow
     {
         var ids = PaneLayout.SessionIds(workspace.Panes).ToArray();
         if (ids.Any(id => _sessions.Any(s => s.Id == id && s.State == "running"))
-            && !await ConfirmAsync("全部重启此工作区", "此工作区内运行中的进程将结束，并按各自保存的启动配置重新运行。")) return;
+            && !await ConfirmAsync(Localization.Strings.T("Recovery.RestartAllTitle"), Localization.Strings.T("Recovery.RestartAllConfirm"))) return;
         await _createLock.WaitAsync();
         await _refreshGate.WaitAsync();
         try
@@ -129,14 +135,14 @@ public sealed partial class MainWindow
         var selected = ids.ToHashSet();
         var count = _sessions.Count(s => selected.Contains(s.Id) && s.State == "running");
         if (!_settings.ConfirmCloseRunningSessions || count == 0) return true;
-        var dialog = new FormDialog("关闭运行中的终端", 460);
-        dialog.Note($"将结束 {count} 个运行中的终端进程。正在执行的任务也会结束。");
-        var skip = dialog.Check("以后关闭运行中终端时不再提示", false);
+        var dialog = new FormDialog(Localization.Strings.T("Recovery.CloseRunningTitle"), 460);
+        dialog.Note(Localization.Strings.F("Recovery.CloseRunningNote", count));
+        var skip = dialog.Check(Localization.Strings.T("Recovery.CloseRunningDontAsk"), false);
         dialog.Actions(() =>
         {
             if (skip.IsChecked == true) { _settings.ConfirmCloseRunningSessions = false; _store.SaveSettings(_settings); }
             return Task.CompletedTask;
-        }, "结束进程并关闭");
+        }, Localization.Strings.T("Recovery.CloseRunningBtn"));
         return await dialog.ShowDialog<bool>(this);
     }
 }

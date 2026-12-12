@@ -14,38 +14,38 @@ public sealed partial class MainWindow
     /// <summary>Editor for the rebindable command gestures; stored as overrides over the catalog defaults.</summary>
     internal async Task ShowShortcutsDialogAsync()
     {
-        var dialog = new FormDialog("自定义快捷键", 640);
+        var dialog = new FormDialog(Localization.Strings.T("Shortcuts.Title"), 640);
         var pending = new Dictionary<string, string>(ShortcutMap.Compact(_settings.Shortcuts), StringComparer.Ordinal);
         var labels = new Dictionary<string, TextBlock>(StringComparer.Ordinal);
         var buttons = new Dictionary<string, AtomUI.Desktop.Controls.Button>(StringComparer.Ordinal);
         var rows = new StackPanel { Spacing = 4 };
-        var status = new TextBlock { Classes = { "muted" }, FontSize = 12, TextWrapping = Avalonia.Media.TextWrapping.Wrap };
+        var status = new TextBlock { Classes = { "secondary" }, FontSize = 12, TextWrapping = Avalonia.Media.TextWrapping.Wrap };
         string? capturing = null;
 
         void Render(string id)
         {
             var command = ShortcutMap.Commands.First(c => c.Id == id);
             labels[id].Text = ShortcutMap.GestureFor(command, pending) ?? command.DefaultGesture;
-            buttons[id].Content = capturing == id ? "按下组合键…" : "修改";
+            buttons[id].Content = capturing == id ? Localization.Strings.T("Shortcuts.Capturing") : Localization.Strings.T("Shortcuts.Edit");
         }
         void ResetAll()
         {
             pending.Clear();
             foreach (var command in ShortcutMap.Commands) Render(command.Id);
-            status.Text = "已恢复默认快捷键，保存后生效。";
+            status.Text = Localization.Strings.T("Shortcuts.StatusReset");
         }
 
         foreach (var command in ShortcutMap.Commands)
         {
             var label = new TextBlock { Text = command.Label, VerticalAlignment = VerticalAlignment.Center, FontSize = 12.5 };
-            var gesture = new TextBlock { VerticalAlignment = VerticalAlignment.Center, FontSize = 12, Classes = { "muted" }, MinWidth = 130 };
-            var edit = new AtomUI.Desktop.Controls.Button { Content = "修改", FontSize = 11, Padding = new Thickness(9, 2) };
+            var gesture = new TextBlock { VerticalAlignment = VerticalAlignment.Center, FontSize = 12, Classes = { "secondary" }, MinWidth = 130 };
+            var edit = new AtomUI.Desktop.Controls.Button { Content = Localization.Strings.T("Shortcuts.Edit"), SizeType = AtomUI.CustomizableSizeType.Small };
             labels[command.Id] = gesture; buttons[command.Id] = edit;
             var id = command.Id;
             edit.Click += (_, _) =>
             {
                 capturing = id;
-                status.Text = $"正在为「{command.Label}」录制快捷键，按 Esc 取消。";
+                status.Text = Localization.Strings.F("Shortcuts.StatusCapturing", command.Label);
                 foreach (var other in ShortcutMap.Commands) Render(other.Id);
                 Render(id);
             };
@@ -56,29 +56,29 @@ public sealed partial class MainWindow
             Render(command.Id);
         }
 
-        dialog.Fields.Children.Add(new ScrollViewer { Content = rows, MaxHeight = 420, HorizontalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Disabled });
-        dialog.Fields.Children.Add(status);
-        dialog.Note("快捷键保存到本机设置；Esc 是取消录制，不作为可绑定按键。窗口透明度与终端缩放保持固定快捷键。");
-        var reset = new AtomUI.Desktop.Controls.Button { Content = "恢复默认", HorizontalAlignment = HorizontalAlignment.Left };
+        dialog.Add(new ScrollViewer { Content = rows, MaxHeight = 420, HorizontalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Disabled });
+        dialog.Add(status);
+        dialog.Note(Localization.Strings.T("Shortcuts.Note"));
+        var reset = new AtomUI.Desktop.Controls.Button { Content = Localization.Strings.T("Shortcuts.ResetDefaults"), HorizontalAlignment = HorizontalAlignment.Left };
         reset.Click += (_, _) => ResetAll();
-        dialog.Fields.Children.Add(reset);
+        dialog.Add(reset);
 
         dialog.AddHandler(InputElement.KeyDownEvent, (_, e) =>
         {
             if (capturing is null) return;
             e.Handled = true;
-            if (e.Key == Key.Escape) { var canceled = capturing; capturing = null; Render(canceled); status.Text = "已取消录制。"; return; }
+            if (e.Key == Key.Escape) { var canceled = capturing; capturing = null; Render(canceled); status.Text = Localization.Strings.T("Shortcuts.StatusCanceled"); return; }
             if (e.Key is Key.LeftCtrl or Key.RightCtrl or Key.LeftShift or Key.RightShift or Key.LeftAlt or Key.RightAlt or Key.LWin or Key.RWin)
                 return;
             var gesture = ShortcutMap.Format(e.Key, e.KeyModifiers);
             if (ShortcutMap.Commands.FirstOrDefault(command => command.Id != capturing && ShortcutMap.GestureFor(command, pending) == gesture) is { } conflict)
             {
-                status.Text = $"该组合已被「{conflict.Label}」使用，请换一个。";
+                status.Text = Localization.Strings.F("Shortcuts.StatusConflict", conflict.Label);
                 return;
             }
             pending[capturing] = gesture;
             var updated = capturing; capturing = null; Render(updated);
-            status.Text = $"「{ShortcutMap.Commands.First(c => c.Id == updated).Label}」已改为 {gesture}，保存后生效。";
+            status.Text = Localization.Strings.F("Shortcuts.StatusUpdated", ShortcutMap.Commands.First(c => c.Id == updated).Label, gesture);
         }, RoutingStrategies.Tunnel);
 
         dialog.EscapeHook = () =>
@@ -86,7 +86,7 @@ public sealed partial class MainWindow
             if (capturing is null) return false;
             var canceled = capturing;
             capturing = null; Render(canceled);
-            status.Text = "已取消录制。";
+            status.Text = Localization.Strings.T("Shortcuts.StatusCanceled");
             return true;
         };
         dialog.Actions(async () =>

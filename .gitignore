@@ -8,3 +8,6 @@ artifacts/
 *.user
 # Local reference checkouts; production uses NuGet packages.
 third_party/
+.research-git/
+.radar/
+.research-readme/

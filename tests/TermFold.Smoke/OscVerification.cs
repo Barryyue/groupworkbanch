@@ -52,6 +52,15 @@ internal static class OscVerification
         var copy = passthrough.ToArray();
         _ = new OscDirectoryTracker().Feed(passthrough);
         check(passthrough.AsSpan().SequenceEqual(copy), "tracking never rewrites terminal bytes");
+
+        var statusTracker = new OscDirectoryTracker();
+        check(statusTracker.FeedAll(Encoding.ASCII.GetBytes("\u001b]133;A\u0007")).AgentState == "idle", "OSC 133;A sets idle");
+        check(statusTracker.FeedAll(Encoding.ASCII.GetBytes("\u001b]133;C\u0007")).AgentState == "working", "OSC 133;C sets working");
+        var exitObs = statusTracker.FeedAll(Encoding.ASCII.GetBytes("\u001b]133;D;2\u0007"));
+        check(exitObs.AgentState == "idle" && exitObs.CommandExitCode == 2, "OSC 133;D;2 sets idle with exit code 2");
+        check(statusTracker.FeedAll(Encoding.ASCII.GetBytes("\u001b]633;C\u0007")).AgentState == "working", "OSC 633;C sets working");
+        check(statusTracker.FeedAll(Encoding.ASCII.GetBytes("\u001b]9;4;1;50\u0007")).Attention == false, "OSC 9;4 progress does not trigger attention");
+        check(statusTracker.FeedAll(Encoding.ASCII.GetBytes("\u001b]9;Need input\u0007")).Attention, "OSC 9 notification triggers attention");
     }
 
     private static async Task LiveChecksAsync(Action<bool, string> check, SessionClient client, string cwd)

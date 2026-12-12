@@ -2,6 +2,7 @@ using System.Collections.Concurrent;
 using System.IO.Pipes;
 using System.Security.Cryptography;
 using System.Text;
+using System.Threading.Channels;
 using Porta.Pty;
 using TermFold.Protocol;
 
@@ -26,7 +27,8 @@ internal static class Program
             log.Write("invalid --replay-enabled; expected true or false");
             return 2;
         }
-        if (!replayEnabled) replay = 0;        var hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(pipe)));
+        if (!replayEnabled) replay = 0;
+        var hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(pipe)));
         using var mutex = new Mutex(true, "TermFold.SessionHost." + hash, out var owned);
         if (!owned) return 0;
         try
@@ -61,10 +63,16 @@ internal sealed class HostLog(string path, bool enabled = true)
     }
 }
 
+internal sealed class HostCodedException(string code, string message) : InvalidOperationException(message)
+{
+    public string Code { get; } = code;
+}
+
 internal sealed class Server(string pipeName, int replayLimit, HostLog log, string statePath)
 {
     private readonly ConcurrentDictionary<string, HostedSession> _sessions = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, SessionInfo> _history = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string, Channel<SessionEvent>> _eventSubscribers = new(StringComparer.Ordinal);
     private readonly SemaphoreSlim _management = new(1);
     private readonly object _stateGate = new();
     private readonly CancellationTokenSource _stopping = new();
@@ -73,6 +81,29 @@ internal sealed class Server(string pipeName, int replayLimit, HostLog log, stri
     private long _savedRevision;
     private void MarkDirty() => Interlocked.Increment(ref _revision);
 
+    private void BroadcastEvent(SessionEvent ev)
+    {
+        foreach (var (_, channel) in _eventSubscribers)
+        {
+            channel.Writer.TryWrite(ev);
+        }
+    }
+
+    private void OnSessionChanged(SessionInfo info)
+    {
+        MarkDirty();
+        BroadcastEvent(new SessionEvent("upsert", Session: info));
+    }
+
+    private static string? ErrorCodeFor(Exception ex) => ex switch
+    {
+        HostCodedException coded => coded.Code,
+        KeyNotFoundException => ErrorCodes.NotFound,
+        DirectoryNotFoundException => ErrorCodes.InvalidDirectory,
+        ArgumentException => ErrorCodes.InvalidArgument,
+        _ => null
+    };
+
     private SessionInfo[] Snapshot() => _sessions.Values.Select(s => s.Info)
         .Concat(_history.Values.Where(s => !_sessions.ContainsKey(s.Id))).OrderBy(s => s.CreatedAt).ToArray();
     private void LoadState()
@@ -80,11 +111,11 @@ internal sealed class Server(string pipeName, int replayLimit, HostLog log, stri
         try
         {
             if (!File.Exists(statePath)) return;
+            var processEnvironment = System.Environment.GetEnvironmentVariables();
             foreach (var info in System.Text.Json.JsonSerializer.Deserialize(File.ReadAllText(statePath), ProtocolJsonContext.TypeInfo<List<SessionInfo>>()) ?? [])
             {
                 // Older builds persisted the full inherited environment. Drop entries that still match
                 // this process so tokens/PATH from an old state file do not survive an upgrade.
-                var processEnvironment = System.Environment.GetEnvironmentVariables();
                 var kept = info.Launch.Environment
                     .Where(pair => !(processEnvironment[pair.Key] is string inherited && inherited == pair.Value))
                     .ToDictionary(pair => pair.Key, pair => pair.Value);
@@ -162,7 +193,7 @@ internal sealed class Server(string pipeName, int replayLimit, HostLog log, stri
                         if (request.Action == "attach")
                         {
                             var attachId = request.Get<SessionId>().Id;
-                            if (_restarting.ContainsKey(attachId)) throw new InvalidOperationException("Session is restarting; retry shortly");
+                            if (_restarting.ContainsKey(attachId)) throw new HostCodedException(ErrorCodes.Restarting, "Session is restarting; retry shortly");
                             var session = Get(attachId);
                             var (result, subscription) = session.Attach();
                             try
@@ -173,6 +204,11 @@ internal sealed class Server(string pipeName, int replayLimit, HostLog log, stri
                             finally { session.Detach(subscription); }
                             return;
                         }
+                        if (request.Action == "subscribe-events")
+                        {
+                            await ServeEventsAsync(request.Id, Send);
+                            return;
+                        }
                         var resultObject = await ControlAsync(request);
                         await Send(Message.Create(request.Id, "ok", resultObject));
                         if (request.Action == "shutdown") { _stopping.Cancel(); return; }
@@ -180,7 +216,7 @@ internal sealed class Server(string pipeName, int replayLimit, HostLog log, stri
                     catch (Exception ex)
                     {
                         log.Write($"request action={request.Action}: {ex.GetType().Name}: {ex.Message}");
-                        await Send(Message.Create(request.Id, "error", error: ex.Message));
+                        await Send(Message.Create(request.Id, "error", error: ex.Message, code: ErrorCodeFor(ex)));
                     }
                 }
             }
@@ -204,7 +240,7 @@ internal sealed class Server(string pipeName, int replayLimit, HostLog log, stri
             {
                 try
                 {
-                    if (string.IsNullOrEmpty(request.Id)) throw new InvalidDataException("Requests require an id");
+                    if (string.IsNullOrEmpty(request.Id) && request.Action != "input") throw new InvalidDataException("Requests require an id");
                     switch (request.Action)
                     {
                         case "input": await session.InputAsync(request.Get<InputRequest>().Data, ct); break;
@@ -212,11 +248,21 @@ internal sealed class Server(string pipeName, int replayLimit, HostLog log, stri
                         case "stop": await session.StopAsync(); break;
                         default: throw new InvalidOperationException($"Unknown attached action '{request.Action}'");
                     }
-                    await send(Message.Create(request.Id, "ok"), ct);
+                    if (!string.IsNullOrEmpty(request.Id))
+                    {
+                        await send(Message.Create(request.Id, "ok"), ct);
+                    }
                 }
                 catch (Exception ex) when (ex is not OperationCanceledException)
                 {
-                    await send(Message.Create(request.Id, "error", error: ex.Message), ct);
+                    if (!string.IsNullOrEmpty(request.Id))
+                    {
+                        await send(Message.Create(request.Id, "error", error: ex.Message, code: ErrorCodeFor(ex)), ct);
+                    }
+                    else
+                    {
+                        log.Write($"attached action={request.Action}: {ex.GetType().Name}: {ex.Message}");
+                    }
                 }
             }
         }
@@ -234,21 +280,28 @@ internal sealed class Server(string pipeName, int replayLimit, HostLog log, stri
         await _management.WaitAsync();
         try
         {
-            if (_stopping.IsCancellationRequested) throw new InvalidOperationException("Host is stopping");
+            if (_stopping.IsCancellationRequested) throw new HostCodedException(ErrorCodes.HostStopping, "Host is stopping");
             switch (request.Action)
             {
                 case "shutdown":
                     SaveState();
-                    foreach (var session in _sessions.Values) await session.ReleaseAsync();
+                    // ReleaseAsync does not throw for a stuck session; guard anyway so one failure cannot
+                    // leave the remaining sessions running and the host alive after a shutdown request.
+                    foreach (var session in _sessions.Values)
+                    {
+                        try { await session.ReleaseAsync(); }
+                        catch (Exception ex) { log.Write($"shutdown release {session.Launch.Id}: {ex.GetType().Name}: {ex.Message}"); }
+                    }
                     MarkDirty();
                     SaveState();
                     return true;
                 case "create":
                 {
                     var spec = Validate(request.Get<LaunchSpec>());
-                    if (_sessions.ContainsKey(spec.Id!) || _history.ContainsKey(spec.Id!)) throw new InvalidOperationException($"Session '{spec.Id}' already exists");
+                    if (_sessions.ContainsKey(spec.Id!) || _history.ContainsKey(spec.Id!)) throw new HostCodedException(ErrorCodes.AlreadyExists, $"Session '{spec.Id}' already exists");
                     var session = await SpawnAsync(spec);
                     _sessions[spec.Id!] = session;
+                    BroadcastEvent(new SessionEvent("upsert", Session: session.Info));
                     return session.Info;
                 }
                 case "stop":
@@ -259,8 +312,8 @@ internal sealed class Server(string pipeName, int replayLimit, HostLog log, stri
                 }
                 case "delete":
                 {
+                    // No _restarting check: restart holds _management for its whole duration.
                     var id = request.Get<SessionId>().Id;
-                    if (_restarting.ContainsKey(id)) throw new InvalidOperationException("Session is restarting; retry shortly");
                     if (_sessions.TryGetValue(id, out var old))
                     {
                         if (old.Info.State == "running") throw new InvalidOperationException("A running session cannot be deleted.");
@@ -268,29 +321,46 @@ internal sealed class Server(string pipeName, int replayLimit, HostLog log, stri
                         _sessions.TryRemove(id, out _);
                     }
                     _history.TryRemove(id, out _);
+                    BroadcastEvent(new SessionEvent("removed", SessionId: id));
                     return true;
                 }
                 case "rename":
                 {
                     var rename = request.Get<RenameRequest>();
                     ArgumentException.ThrowIfNullOrWhiteSpace(rename.Name);
-                    if (_sessions.TryGetValue(rename.Id, out var active)) return active.Rename(rename.Name);
-                    if (!_history.TryGetValue(rename.Id, out var historic)) throw new KeyNotFoundException($"Session '{rename.Id}' does not exist");
-                    return _history[rename.Id] = historic with { Name = rename.Name, Launch = historic.Launch with { Name = rename.Name } };
+                    SessionInfo renamed;
+                    if (_sessions.TryGetValue(rename.Id, out var active)) { renamed = active.Rename(rename.Name, rename.TitleSource); }
+                    else if (_history.TryGetValue(rename.Id, out var historic)) { renamed = _history[rename.Id] = historic with { Name = rename.Name, TitleSource = rename.TitleSource == "osc" ? "osc" : "manual", Launch = historic.Launch with { Name = rename.Name } }; }
+                    else { throw new KeyNotFoundException($"Session '{rename.Id}' does not exist"); }
+                    BroadcastEvent(new SessionEvent("upsert", Session: renamed));
+                    return renamed;
+                }
+                case "set-state":
+                {
+                    var req = request.Get<SetStateRequest>();
+                    var session = Get(req.Id);
+                    var updated = session.SetState(req.AgentState, req.StateSource, req.AttentionAt);
+                    BroadcastEvent(new SessionEvent("upsert", Session: updated));
+                    return updated;
                 }
                 case "restart":
                 {
-                    var id = request.Get<SessionId>().Id;
+                    var restart = request.Get<RestartRequest>();
+                    var id = restart.Id;
                     _restarting[id] = 0;
                     try
                     {
                         _sessions.TryGetValue(id, out var old);
                         var spec = old?.Info.Launch ?? (_history.TryGetValue(id, out var historic) ? historic.Launch : throw new KeyNotFoundException($"Session '{id}' does not exist"));
+                        var validSpec = Validate(spec);
+                        var useResume = string.Equals(restart.Mode, "resume", StringComparison.OrdinalIgnoreCase) && validSpec.ResumeArguments is { Count: > 0 };
+                        var spawnSpec = useResume ? validSpec with { Arguments = validSpec.ResumeArguments } : validSpec;
                         if (old is not null) await old.StopAsync();
-                        var replacement = await SpawnAsync(Validate(spec));
+                        var replacement = await SpawnAsync(spawnSpec, validSpec);
                         _sessions[id] = replacement;
                         _history.TryRemove(id, out _);
                         if (old is not null) await old.ReleaseAsync();
+                        BroadcastEvent(new SessionEvent("upsert", Session: replacement.Info));
                         return replacement.Info;
                     }
                     finally { _restarting.TryRemove(id, out _); }
@@ -301,7 +371,7 @@ internal sealed class Server(string pipeName, int replayLimit, HostLog log, stri
         finally { MarkDirty(); SaveState(); _management.Release(); }
     }
 
-    private async Task<HostedSession> SpawnAsync(LaunchSpec spec)
+    private async Task<HostedSession> SpawnAsync(LaunchSpec spec, LaunchSpec? persistedSpec = null)
     {
         // Unix fork succeeds before exec reports a missing program. Resolve and check before creating a PTY
         // so create/restart return an error rather than a misleading successful session.
@@ -310,11 +380,47 @@ internal sealed class Server(string pipeName, int replayLimit, HostLog log, stri
         var pty = await Task.Run(() => PtyProvider.SpawnAsync(new PtyOptions
         {
             App = executable, CommandLine = spec.Arguments.ToArray(), Cwd = spec.WorkingDirectory,
-            Environment = new Dictionary<string, string>(spec.Environment, OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal),
+            Environment = BuildSpawnEnvironment(spec, pipeName),
             Cols = spec.Columns, Rows = spec.Rows, Name = "xterm-256color", UseAsyncIo = true, VerbatimCommandLine = false
         }, default));
-        log.Write($"created {spec.Id} pid={pty.Pid} executable={spec.Executable}");
-        return new HostedSession(spec, pty, replayLimit, log, MarkDirty);
+        var stored = persistedSpec ?? spec;
+        log.Write($"created {stored.Id} pid={pty.Pid} executable={stored.Executable}");
+        return new HostedSession(stored, pty, replayLimit, log, OnSessionChanged);
+    }
+
+    private static Dictionary<string, string> BuildSpawnEnvironment(LaunchSpec spec, string pipeName)
+    {
+        var env = new Dictionary<string, string>(spec.Environment, OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
+        if (!string.IsNullOrWhiteSpace(spec.Id) && !env.ContainsKey("TERMFOLD_SESSION_ID"))
+        {
+            env["TERMFOLD_SESSION_ID"] = spec.Id;
+        }
+        if (!env.ContainsKey("TERMFOLD_PIPE"))
+        {
+            env["TERMFOLD_PIPE"] = pipeName;
+        }
+        return env;
+    }
+
+    private async Task ServeEventsAsync(string requestId, Func<Message, CancellationToken, Task> send)
+    {
+        var subscriberId = Guid.NewGuid().ToString("N");
+        var channel = Channel.CreateUnbounded<SessionEvent>(new UnboundedChannelOptions { SingleReader = true, SingleWriter = false });
+        _eventSubscribers[subscriberId] = channel;
+        try
+        {
+            await send(Message.Create(requestId, "ok", true), _stopping.Token);
+            await send(Message.Create(null, "event", new SessionEvent("snapshot", Sessions: Snapshot())), _stopping.Token);
+            await foreach (var ev in channel.Reader.ReadAllAsync(_stopping.Token))
+            {
+                await send(Message.Create(null, "event", ev), _stopping.Token);
+            }
+        }
+        finally
+        {
+            _eventSubscribers.TryRemove(subscriberId, out _);
+            channel.Writer.TryComplete();
+        }
     }
 
     private static string ResolveUnixExecutable(LaunchSpec spec)
@@ -351,6 +457,7 @@ internal sealed class Server(string pipeName, int replayLimit, HostLog log, stri
         HostedSession.ValidateSize(spec.Columns, spec.Rows);
         if (spec.Arguments is null || spec.Environment is null) throw new ArgumentException("Arguments and Environment must be supplied");
         if (spec.Arguments.Any(a => a is null || a.Contains('\0')) || spec.Executable.Contains('\0')) throw new ArgumentException("Arguments/executable contain null characters");
+        if (spec.ResumeArguments?.Any(a => a is null || a.Contains('\0')) == true) throw new ArgumentException("Resume arguments contain null characters");
         if (spec.Environment.Any(e => string.IsNullOrEmpty(e.Key) || e.Key.Contains('=') || e.Key.Contains('\0') || e.Value is null || e.Value.Contains('\0')))
             throw new ArgumentException("Invalid environment entry");
         return spec with { Id = string.IsNullOrWhiteSpace(spec.Id) ? Guid.NewGuid().ToString("N") : spec.Id, WorkingDirectory = Path.GetFullPath(spec.WorkingDirectory) };

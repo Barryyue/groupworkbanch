@@ -1,4 +1,8 @@
 using System.Text.Json;
+using AtomUI;
+using AtomUI.Controls;
+using AtomUI.Desktop.Controls;
+using AtomUI.Icons.AntDesign;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Input;
@@ -16,12 +20,92 @@ public sealed partial class MainWindow
 {
     private readonly Dictionary<string, Border> _paneBorders = [];
     private readonly Dictionary<string, Grid> _terminalHosts = [];
-    private readonly Dictionary<string, TextBox> _paneTitles = [];
+    private readonly Dictionary<string, LineEdit> _paneTitles = [];
     private readonly SemaphoreSlim _createLock = new(1, 1);
     private string _workspaceKey = "";
     private readonly HashSet<string> _committingTitles = new(StringComparer.Ordinal);
     private readonly SemaphoreSlim _renderLock = new(1, 1);
 
+    private async Task ApplyTilingPresetAsync(string preset)
+    {
+        var ids = PaneLayout.SessionIds(_layout.Panes).ToList();
+        if (ids.Count <= 1) { Notice(Localization.Strings.T("Layout.NeedTwoPanes")); return; }
+        _layout.Panes = BuildTiledTree(ids, preset);
+        SaveLayout();
+        RenderNavigation();
+        await RenderWorkspaceAsync();
+        FocusActiveTerminal();
+    }
+
+    private static PaneNode BuildTiledTree(IReadOnlyList<string> ids, string preset)
+    {
+        if (ids.Count == 1) return PaneLayout.Single(ids[0]);
+        if (preset == "tall")
+        {
+            return new PaneNode { Orientation = "vertical", Ratio = 0.6, First = PaneLayout.Single(ids[0]), Second = ChainStack(ids.Skip(1).ToList(), "horizontal") };
+        }
+        if (preset == "fat")
+        {
+            return new PaneNode { Orientation = "horizontal", Ratio = 0.6, First = PaneLayout.Single(ids[0]), Second = ChainStack(ids.Skip(1).ToList(), "vertical") };
+        }
+        return BuildGridTree(ids, vertical: true);
+    }
+
+    private static PaneNode ChainStack(IReadOnlyList<string> ids, string orientation)
+    {
+        if (ids.Count == 1) return PaneLayout.Single(ids[0]);
+        var ratio = Math.Clamp(1.0 / ids.Count, 0.1, 0.9);
+        return new PaneNode { Orientation = orientation, Ratio = ratio, First = PaneLayout.Single(ids[0]), Second = ChainStack(ids.Skip(1).ToList(), orientation) };
+    }
+
+    private static PaneNode BuildGridTree(IReadOnlyList<string> ids, bool vertical)
+    {
+        if (ids.Count == 1) return PaneLayout.Single(ids[0]);
+        var mid = ids.Count / 2;
+        return new PaneNode
+        {
+            Orientation = vertical ? "vertical" : "horizontal",
+            Ratio = 0.5,
+            First = BuildGridTree(ids.Take(mid).ToList(), !vertical),
+            Second = BuildGridTree(ids.Skip(mid).ToList(), !vertical)
+        };
+    }
+
+    internal async Task SaveLayoutTemplateDialogAsync()
+    {
+        var count = Math.Max(1, PaneLayout.SessionIds(_layout.Panes).Count());
+        var d = new FormDialog(Localization.Strings.T("Layout.SaveTitle"), 480);
+        var name = d.Text(Localization.Strings.T("Layout.NameLabel"), Localization.Strings.F("Layout.DefaultName", count));
+        var preset = d.Select(Localization.Strings.T("Layout.PresetLabel"), new[] { "grid", "tall", "fat" }, 0);
+        d.Actions(() =>
+        {
+            if (string.IsNullOrWhiteSpace(name.Text)) throw new ArgumentException(Localization.Strings.T("Layout.NameRequired"));
+            var presetName = preset.SelectedIndex switch { 1 => "tall", 2 => "fat", _ => "grid" };
+            _settings.LayoutTemplates.Add(new LayoutTemplate { Name = name.Text.Trim(), Preset = presetName, PaneCount = Math.Clamp(count, 1, 8) });
+            _store.SaveSettings(_settings);
+            Notice(Localization.Strings.F("Layout.SavedNotice", name.Text.Trim()));
+            return Task.CompletedTask;
+        });
+        await d.ShowDialog<bool>(this);
+    }
+
+    internal async Task ApplyLayoutTemplateDialogAsync()
+    {
+        if (_settings.LayoutTemplates.Count == 0) { Notice(Localization.Strings.T("Layout.NoneNotice")); return; }
+        var d = new FormDialog(Localization.Strings.T("Layout.ApplyTitle"), 480);
+        var picker = d.Select(Localization.Strings.T("Layout.SelectLabel"), _settings.LayoutTemplates.Select(t => Localization.Strings.F("Layout.ItemFmt", t.Name, t.PaneCount, t.Preset)), 0);
+        d.Actions(async () =>
+        {
+            var tpl = _settings.LayoutTemplates[Math.Clamp(picker.SelectedIndex, 0, _settings.LayoutTemplates.Count - 1)];
+            await CreateShellAsync(newWorkspace: true);
+            for (var i = 1; i < tpl.PaneCount; i++)
+            {
+                await CreateShellAsync("vertical");
+            }
+            if (tpl.PaneCount > 1) await ApplyTilingPresetAsync(tpl.Preset);
+        }, Localization.Strings.T("Layout.ApplyBtn"));
+        await d.ShowDialog<bool>(this);
+    }
     private void NormalizePanes()
     {
         var valid = _sessions.Where(s => s.ProjectId == _layout.SelectedProjectId).Select(s => s.Id).ToHashSet();
@@ -64,6 +148,7 @@ public sealed partial class MainWindow
     private void UpdatePaneHighlights()
     {
         // Classes keep the border brush on DynamicResource, so switching themes cannot leave stale colors.
+        UpdateCursorBlink();
         foreach (var (id, border) in _paneBorders)
         {
             if (id == _layout.SelectedSessionId) border.Classes.Add("active");
@@ -84,10 +169,35 @@ public sealed partial class MainWindow
         if (sessionId is null || !_paneTitles.TryGetValue(sessionId, out var editor)) return;
         editor.Focus(); editor.SelectAll();
     }
+    private static string DisplayPaneTitle(SessionInfo session) =>
+        session.TitleSource == "manual" || string.IsNullOrWhiteSpace(session.OscTitle)
+            ? session.Name
+            : session.OscTitle!;
+
+    private static (Color Color, string Tip) PaneStatusAppearance(SessionInfo session)
+    {
+        if (session.State == "exited")
+        {
+            return session.ExitCode is 0 or null
+                ? (Color.Parse("#6B7280"), Localization.Strings.T("Pane.Status.ExitedOk"))
+                : (Color.Parse("#EF4444"), Localization.Strings.F("Pane.Status.ExitedErr", session.ExitCode ?? -1));
+        }
+        if (session.AgentState == "working")
+            return (Color.Parse("#3B82F6"), Localization.Strings.T("Pane.Status.Working"));
+        if (session.AgentState == "blocked")
+            return (Color.Parse("#F59E0B"), Localization.Strings.T("Pane.Status.Blocked"));
+        if (session.LastCommandExitCode is { } code and not 0)
+            return (Color.Parse("#EF4444"), Localization.Strings.F("Pane.Status.FailedCmd", code));
+        if (session.AgentState == "idle")
+            return (Color.Parse("#22C55E"), Localization.Strings.T("Pane.Status.Idle"));
+        return (Color.Parse("#6B7280"), Localization.Strings.T("Pane.Status.Unknown"));
+    }
+
     private void CancelPaneTitleEdit(string sessionId)
     {
         if (!_paneTitles.TryGetValue(sessionId, out var editor)) return;
-        editor.Text = _sessions.FirstOrDefault(session => session.Id == sessionId)?.Name ?? editor.Text;
+        if (_sessions.FirstOrDefault(session => session.Id == sessionId) is { } session)
+            editor.Text = DisplayPaneTitle(session);
         FocusActiveTerminal();
     }
     internal async Task CommitPaneTitleAsync(string sessionId, TextBox editor)
@@ -98,12 +208,13 @@ public sealed partial class MainWindow
             var session = _sessions.FirstOrDefault(s => s.Id == sessionId);
             if (session is null) return;
             var name = editor.Text?.Trim();
-            if (string.IsNullOrWhiteSpace(name) || name == session.Name)
+            var shown = DisplayPaneTitle(session);
+            if (string.IsNullOrWhiteSpace(name) || name == shown)
             {
-                editor.Text = session.Name;
+                editor.Text = shown;
                 return;
             }
-            await Guard(async () => { await _client.RenameAsync(sessionId, name); await RefreshAsync(); });
+            await Guard(async () => { await _client.RenameAsync(sessionId, name, "manual"); await RefreshAsync(); });
         }
         finally { _committingTitles.Remove(sessionId); }
     }    private void FocusActiveTerminal()
@@ -126,7 +237,7 @@ public sealed partial class MainWindow
         NormalizePanes();
         C<StackPanel>("Welcome").IsVisible = _layout.Panes is null;
         var key = JsonSerializer.Serialize(_layout.Panes, DesktopJsonContext.Instance.PaneNode) + "|" + string.Join('|', PaneLayout.SessionIds(_layout.Panes)
-            .Select(id => { var s = _sessions.First(s => s.Id == id); return $"{id}:{s.Pid}:{s.Name}:{s.State}:{s.ExitCode}:{s.RestoredFromState}"; }));
+            .Select(id => { var s = _sessions.First(s => s.Id == id); return $"{id}:{s.Pid}:{s.Name}:{s.OscTitle}:{s.TitleSource}:{s.AgentState}:{s.LastCommandExitCode}:{s.State}:{s.ExitCode}:{s.RestoredFromState}"; }));
         if (_workspaceKey == key) { UpdatePaneHighlights(); return; }
         _workspaceKey = key;
         var area = C<Grid>("TerminalArea");
@@ -151,41 +262,54 @@ public sealed partial class MainWindow
             var border = new Border { Child = pane, BorderThickness = new Thickness(1), Classes = { "pane-frame" } };
             if (id == _layout.SelectedSessionId) border.Classes.Add("active");
             _paneBorders[id] = border;
-            var header = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,*,Auto"), Margin = new Thickness(8, 1, 4, 1) };
+            var header = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,Auto,*,Auto"), Margin = new Thickness(6, 1, 4, 1) };
+            // Left 2.5px bar holds the tool/user marker colour, freeing the status dot for live agent/shell state.
+            var marker = new Border { Width = 3, Height = 14, CornerRadius = new CornerRadius(2), Margin = new Thickness(0, 0, 4, 0), VerticalAlignment = VerticalAlignment.Center };
+            marker.Background = new SolidColorBrush(PaneMarkerColor(id));
+            ToolTip.SetTip(marker, Localization.Strings.T("Pane.MarkerTip"));
+            marker.Cursor = new Cursor(StandardCursorType.Hand);
+            var markerHit = new Border { Padding = new Thickness(2, 0, 2, 0), Background = Brushes.Transparent, VerticalAlignment = VerticalAlignment.Center, Child = marker };
+            markerHit.PointerPressed += (_, e) =>
+            {
+                e.Handled = true;
+                ActivatePane(id);
+                marker.Background = new SolidColorBrush(CyclePaneMarker(id));
+            };
+            header.Children.Add(markerHit);
+            var (statusColor, statusTip) = PaneStatusAppearance(session);
+            var statusDot = new Border { Width = 7, Height = 7, CornerRadius = new CornerRadius(4), Margin = new Thickness(0, 0, 7, 0), VerticalAlignment = VerticalAlignment.Center, Background = new SolidColorBrush(statusColor) };
+            ToolTip.SetTip(statusDot, statusTip);
+            Grid.SetColumn(statusDot, 1); header.Children.Add(statusDot);
             // A single always-present inline editor: clicking puts the caret in place, F2 selects all,
             // Enter commits, Escape restores. No control swap means no layout jump.
-            var editor = new TextBox { Text = session.Name, Classes = { "pane-title" }, MaxWidth = 420,
-                HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Center };
+            var editor = new LineEdit
+            {
+                Text = DisplayPaneTitle(session), StyleVariant = InputControlStyleVariant.Borderless, SizeType = CustomizableSizeType.Small,
+                MinWidth = 60, MaxWidth = 420, HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Center
+            };
             _paneTitles[id] = editor;
-            ToolTip.SetTip(editor, "点击或按 F2 重命名此终端；Enter 保存，Esc 取消");
+            ToolTip.SetTip(editor, session.TitleSource == "manual"
+                ? Localization.Strings.T("Pane.EditorTipManual")
+                : Localization.Strings.T("Pane.EditorTipAuto"));
             editor.KeyDown += async (_, e) =>
             {
                 if (e.Key == Key.Enter) { e.Handled = true; await CommitPaneTitleAsync(id, editor); }
                 else if (e.Key == Key.Escape) { e.Handled = true; CancelPaneTitleEdit(id); }
             };
             editor.LostFocus += async (_, _) => await CommitPaneTitleAsync(id, editor);
-            var dot = new Border { Width = 7, Height = 7, CornerRadius = new CornerRadius(4), Margin = new Thickness(0, 0, 7, 0), VerticalAlignment = VerticalAlignment.Center };
-            dot.Background = new SolidColorBrush(PaneMarkerColor(id));
-            ToolTip.SetTip(dot, "终端标识颜色 · 点击切换（首档跟随工具预设）");
-            dot.Cursor = new Cursor(StandardCursorType.Hand);
-            // A bigger hit area than the 7 px dot, so the colour is easy to change without aiming.
-            var dotHit = new Border { Padding = new Thickness(4, 0, 0, 0), Background = Brushes.Transparent, VerticalAlignment = VerticalAlignment.Center, Child = dot };
-            dotHit.PointerPressed += (_, e) =>
+            Grid.SetColumn(editor, 2); header.Children.Add(editor);
+            var menuButton = new Button
             {
-                e.Handled = true;
-                ActivatePane(id);
-                dot.Background = new SolidColorBrush(CyclePaneMarker(id));
+                ButtonType = ButtonType.Text, SizeType = CustomizableSizeType.Small, Icon = ThemeTokens.Icon(AntDesignIconKind.EllipsisOutlined),
+                VerticalAlignment = VerticalAlignment.Center
             };
-            header.Children.Add(dotHit);
-            Grid.SetColumn(editor, 1); header.Children.Add(editor);
-            var menuButton = new Button { Content = new Avalonia.Controls.Shapes.Path { Data = Avalonia.Media.Geometry.Parse("M2,6.5 H2.01 M6.5,6.5 H6.51 M11,6.5 H11.01"), Width = 13, Height = 13, Stretch = Avalonia.Media.Stretch.None, StrokeThickness = 2, StrokeLineCap = Avalonia.Media.PenLineCap.Round }, Classes = { "status-icon" } };
-            ToolTip.SetTip(menuButton, "终端操作：重命名、分屏、重启、关闭");
-            Grid.SetColumn(menuButton, 2); header.Children.Add(menuButton);
+            ToolTip.SetTip(menuButton, Localization.Strings.T("Pane.MenuTip"));
+            Grid.SetColumn(menuButton, 3); header.Children.Add(menuButton);
             pane.Children.Add(header);
             Control content = session.Pid == 0
-                ? new TextBlock { Text = "历史会话\n\n后台已重启，原进程已结束。\n按 Enter 或命令面板「重启当前终端」按保存的配置重新运行。",
+                ? new TextBlock { Text = Localization.Strings.T("Pane.HistoryPlaceholder"),
                     HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center,
-                    Foreground = ResourceBrush("Muted"), LineHeight = 26 }
+                    Classes = { "secondary" }, LineHeight = 26 }
                 : await GetTerminalAsync(session);
             // Keep the terminal control and PTY attachment alive across layout redraws.
             if (_terminalHosts.TryGetValue(id, out var previousHost)) previousHost.Children.Remove(content);
@@ -193,35 +317,45 @@ public sealed partial class MainWindow
             if (content is TerminalControl) _terminalHosts[id] = pane;
             if (session.State == "exited")
             {
-                var footer = new TextBlock { Text = $"[进程已退出，退出码 {session.ExitCode?.ToString() ?? "未知"}]  Enter 重启 · Esc 关闭",
-                    Foreground = session.ExitCode is 0 or null ? ResourceBrush("Muted") : Brushes.IndianRed,
+                var exitHint = session.Launch.ResumeArguments.Count > 0 ? Localization.Strings.T("Pane.ExitHintResume") : Localization.Strings.T("Pane.ExitHint");
+                var footer = new TextBlock { Text = Localization.Strings.F("Pane.ExitedBanner", session.ExitCode?.ToString() ?? Localization.Strings.T("Pane.Menu.UnknownExit"), exitHint),
+                    Classes = { session.ExitCode is 0 or null ? "secondary" : "error" },
                     Margin = new Thickness(8, 5), TextWrapping = TextWrapping.Wrap };
                 Grid.SetRow(footer, 2); pane.Children.Add(footer);
                 border.Focusable = true;
                 border.AddHandler(KeyDownEvent, async (_, e) =>
                 {
-                    if (e.KeyModifiers != KeyModifiers.None) return;
+                    if (e.KeyModifiers is not (KeyModifiers.None or KeyModifiers.Control)) return;
                     // The inline title editor owns Enter/Escape while it is open. Tunneling reaches this
                     // pane handler first, so without the guard Enter restarts the exited session (and
                     // Escape closes it) instead of committing or cancelling the rename.
                     if (_paneTitles.TryGetValue(id, out var inlineEditor) && inlineEditor.IsFocused) return;
-                    if (e.Key == Key.Enter) { e.Handled = true; await Guard(() => RestartSessionAsync(id)); }
+                    if (e.Key == Key.Enter && e.KeyModifiers == KeyModifiers.Control) { e.Handled = true; await Guard(() => RestartSessionAsync(id, resume: true)); }
+                    else if (e.Key == Key.Enter && e.KeyModifiers == KeyModifiers.None) { e.Handled = true; await Guard(() => RestartSessionAsync(id)); }
                     else if (e.Key == Key.Escape) { e.Handled = true; await Guard(() => CloseSessionAsync(id)); }
                 }, RoutingStrategies.Tunnel);
             }
             // Right-click covers the everyday pane actions, so they no longer require the palette.
             var menu = new ContextMenu();
-            var renameItem = new MenuItem { Header = "重命名终端" };
+            var renameItem = new MenuItem { Header = Localization.Strings.T("Pane.Menu.Rename"), Icon = ThemeTokens.Icon(AntDesignIconKind.EditOutlined) };
             renameItem.Click += (_, _) => BeginPaneTitleEdit(id);
-            var splitRight = new MenuItem { Header = "向右分屏" };
+            var splitRight = new MenuItem { Header = Localization.Strings.T("Pane.Menu.SplitRight"), Icon = ThemeTokens.Icon(AntDesignIconKind.BorderHorizontalOutlined) };
             splitRight.Click += async (_, _) => { ActivatePane(id); await Guard(() => CreateShellAsync("vertical")); };
-            var splitDown = new MenuItem { Header = "向下分屏" };
+            var splitDown = new MenuItem { Header = Localization.Strings.T("Pane.Menu.SplitDown"), Icon = ThemeTokens.Icon(AntDesignIconKind.BorderVerticleOutlined) };
             splitDown.Click += async (_, _) => { ActivatePane(id); await Guard(() => CreateShellAsync("horizontal")); };
-            var restartItem = new MenuItem { Header = "重启终端" };
+            var restartItem = new MenuItem { Header = Localization.Strings.T("Pane.Menu.Restart"), Icon = ThemeTokens.Icon(AntDesignIconKind.ReloadOutlined) };
             restartItem.Click += async (_, _) => await Guard(() => RestartSessionAsync(id));
-            var closeItem = new MenuItem { Header = "关闭终端" };
+            var closeItem = new MenuItem { Header = Localization.Strings.T("Pane.Menu.Close"), IsDanger = true, Icon = ThemeTokens.Icon(AntDesignIconKind.CloseOutlined) };
             closeItem.Click += async (_, _) => await Guard(() => CloseSessionAsync(id));
-            menu.ItemsSource = new object[] { renameItem, splitRight, splitDown, new Separator(), restartItem, closeItem };
+            var menuItems = new List<object> { renameItem };
+            if (session.TitleSource == "manual")
+            {
+                var restoreTitle = new MenuItem { Header = Localization.Strings.T("Pane.Menu.RestoreTitle"), Icon = ThemeTokens.Icon(AntDesignIconKind.UndoOutlined) };
+                restoreTitle.Click += async (_, _) => await Guard(async () => { await _client.RenameAsync(id, session.Name, "osc"); await RefreshAsync(); });
+                menuItems.Add(restoreTitle);
+            }
+            menuItems.AddRange(new object[] { splitRight, splitDown, new Separator(), restartItem, closeItem });
+            menu.ItemsSource = menuItems;
             border.ContextMenu = menu;
             menuButton.Click += (_, _) => { ActivatePane(id); menu.Open(border); };
             border.AddHandler(PointerPressedEvent, (_, _) => ActivatePane(id), RoutingStrategies.Tunnel);
@@ -241,7 +375,7 @@ public sealed partial class MainWindow
         var second = await BuildPaneAsync(node.Second!);
         if (vertical) Grid.SetColumn(second, 2); else Grid.SetRow(second, 2);
         grid.Children.Add(first); grid.Children.Add(second);
-        var splitter = new GridSplitter { Classes = { "split-handle" },
+        var splitter = new GridSplitter {
             ResizeDirection = vertical ? GridResizeDirection.Columns : GridResizeDirection.Rows,
             ResizeBehavior = GridResizeBehavior.PreviousAndNext,
             HorizontalAlignment = HorizontalAlignment.Stretch, VerticalAlignment = VerticalAlignment.Stretch };

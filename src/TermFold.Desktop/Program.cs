@@ -25,7 +25,9 @@ internal static class Program
     [STAThread]
     public static void Main(string[] args)
     {
+#if TERMFOLD_VERIFY
         VerifyMode = args.Contains("--verify-ui");
+#endif
         var planIndex = Array.IndexOf(args, "--apply-update");
         if (planIndex >= 0)
         {
@@ -159,6 +161,19 @@ internal static class Program
         }
     }
 
+    private static AppSettings LoadStartupSettings()
+    {
+        try
+        {
+            return new TermFoldStore(DataDirectory).LoadSettings();
+        }
+        catch (Exception ex)
+        {
+            Log.Warning(ex, "Settings unavailable while choosing the initial theme and backdrop");
+            return new AppSettings();
+        }
+    }
+
     // WSLg exposes Wayland but may lack the xdg-shell version Avalonia 12 requires.
     // Use its X11 bridge by default; respect an explicit backend chosen by the user.
     private static AtomUIWindowingPlatform WindowingPlatform =>
@@ -173,22 +188,29 @@ internal static class Program
 
     public static AppBuilder BuildAvaloniaApp()
     {
+        var settings = LoadStartupSettings();
+        Localization.Strings.SetLanguage(settings.Language);
+        StartupBackdropMaterial = settings.BackdropMaterial;
         var builder = AppBuilder.Configure<App>()
             .UseAtomUIPlatformDetect(WindowingPlatform).WithAtomUIDefaultOptions()
             .UseAtomUI(builder =>
             {
                 builder.WithApplicationId("TermFold");
                 builder.UseDesktopControls();
-                builder.UseAntDesign(ant => ant.WithDefaultTheme(AntDesignThemes.DaybreakBlue).AddDesktopControls());
-                builder.WithInitialDesignLanguage<AntDesignLanguage>();
+                builder.UseAntDesign(ant => ant.AddDesktopControls());
+                // The colour presets in Themes/*.theme.xml are compiled into this package at build time.
+                AtomUI.Generated.TermFold.ThemePackageRegistration.Register(builder.Theme);
+                // The first frame already uses the saved preset, appearance and density: switching after start-up
+                // would paint the default theme first and rebuild every control a moment later.
+                builder.WithInitialTheme(ColorThemes.Selection(settings.ColorTheme, settings.Theme != "light"));
                 builder.UseMainWindow(_ => Task.FromResult<Avalonia.Controls.Window>(
                     UpdatePlan is { } plan ? new UpdateInstallWindow(plan) : new MainWindow()));
             }).LogToTrace();
 
-        if (!OperatingSystem.IsWindows()) return builder;
-
-        try { StartupBackdropMaterial = new TermFoldStore(DataDirectory).LoadSettings().BackdropMaterial; }
-        catch (Exception ex) { Log.Warning(ex, "Settings unavailable while choosing the initial backdrop"); }
+        if (!OperatingSystem.IsWindows())
+        {
+            return builder;
+        }
 
         // AtomUI puts RedirectionSurface first for jitter-free live resize, but under it Avalonia
         // cannot provide AcrylicBlur/Mica and "Transparent" degrades to DwmEnableBlurBehindWindow,

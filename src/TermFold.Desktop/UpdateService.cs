@@ -41,6 +41,7 @@ internal sealed class ChannelManifest
     public string Version { get; set; } = "";
     public string ReleaseUrl { get; set; } = "";
     public List<UpdateAsset> Assets { get; set; } = [];
+    public string? Signature { get; set; }
 }
 internal sealed class UpdateAsset
 {
@@ -98,6 +99,7 @@ internal sealed class UpdateService
                 && a.FileName.EndsWith(".zip", StringComparison.OrdinalIgnoreCase))
             ?? manifest.Assets.FirstOrDefault(a => a.Runtime == runtime && a.FileName.EndsWith(installerExtension, StringComparison.Ordinal));
         if (asset is null) return null;
+        VerifyChannelSignature(manifest, ConfiguredManifestPublicKeyPem);
         ValidateAsset(asset, manifest.Version);
         return new(manifest, asset);
     }
@@ -106,6 +108,29 @@ internal sealed class UpdateService
     /// "termfold" to "TermFold". Manifests published before and after that rename carry the same
     /// assets under different casing, so the repository segment is compared without case.
     /// </summary>
+    internal static string? ConfiguredManifestPublicKeyPem => Environment.GetEnvironmentVariable("TERMFOLD_UPDATE_PUBKEY");
+
+    internal static byte[] CanonicalManifestPayload(ChannelManifest manifest)
+    {
+        var assets = string.Join("|", manifest.Assets
+            .OrderBy(a => a.Runtime, StringComparer.Ordinal)
+            .ThenBy(a => a.FileName, StringComparer.Ordinal)
+            .Select(a => $"{a.Runtime}:{a.FileName}:{a.Sha256}:{a.Size}"));
+        return System.Text.Encoding.UTF8.GetBytes($"{manifest.SchemaVersion}|{manifest.Channel}|{manifest.Version}|{assets}");
+    }
+
+    internal static void VerifyChannelSignature(ChannelManifest manifest, string? publicKeyPem)
+    {
+        if (string.IsNullOrWhiteSpace(publicKeyPem)) return;
+        if (string.IsNullOrWhiteSpace(manifest.Signature))
+            throw new InvalidDataException("更新清单缺少签名。");
+        using var ecdsa = ECDsa.Create();
+        ecdsa.ImportFromPem(publicKeyPem);
+        var signature = Convert.FromBase64String(manifest.Signature);
+        if (!ecdsa.VerifyData(CanonicalManifestPayload(manifest), signature, HashAlgorithmName.SHA256))
+            throw new InvalidDataException("更新清单签名无效，可能已被篡改。");
+    }
+
     internal static void ValidateAsset(UpdateAsset asset, string version)
     {
         const StringComparison pathComparison = StringComparison.OrdinalIgnoreCase;

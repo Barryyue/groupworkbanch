@@ -1,4 +1,6 @@
 using System.Diagnostics;
+using AtomUI.Desktop.Controls;
+using AtomUI.Icons.AntDesign;
 using Avalonia;
 using Avalonia.Controls;
 using TermFold.Data;
@@ -52,14 +54,14 @@ public sealed partial class MainWindow
     private async Task RenameWorkspaceAsync(WorkspacePaneState workspace)
     {
         if (!_layout.WorkspaceTabs.Contains(workspace)) return;
-        var dialog = new FormDialog("重命名工作区");
-        var name = dialog.Text("工作区名称", workspace.Name);
-        dialog.Note("名称显示在顶部标签和侧栏，仅用于区分工作区；不会重命名终端进程或目录。");
+        var dialog = new FormDialog(Localization.Strings.T("Workspace.RenameTitle"));
+        var name = dialog.Text(Localization.Strings.T("Workspace.RenameLabel"), workspace.Name);
+        dialog.Note(Localization.Strings.T("Workspace.RenameNote"));
         dialog.Actions(async () =>
         {
             var value = (name.Text ?? "").Trim();
-            if (value.Length == 0) throw new ArgumentException("工作区名称不能为空。");
-            if (value.Length > 60) throw new ArgumentException("工作区名称最多 60 个字符。");
+            if (value.Length == 0) throw new ArgumentException(Localization.Strings.T("Workspace.NameEmptyErr"));
+            if (value.Length > 60) throw new ArgumentException(Localization.Strings.T("Workspace.NameTooLongErr"));
             await ApplyWorkspaceRenameAsync(workspace, value);
         });
         await dialog.ShowDialog<bool>(this);
@@ -108,7 +110,7 @@ public sealed partial class MainWindow
             {
                 if (_sessions.Any(s => s.Id == id && s.State == "running")) await _client.StopAsync(id);
                 await _client.DeleteAsync(id); ReleaseTerminal(id);
-                _sessions.RemoveAll(s => s.Id == id); _pendingExitedPanes.Remove(id);
+                _sessions.RemoveAll(s => s.Id == id);
             }
             _layout.WorkspaceTabs.Remove(workspace);
             if (_layout.ActiveWorkspaceIds.GetValueOrDefault(workspace.ProjectId) == workspace.Id)
@@ -121,13 +123,37 @@ public sealed partial class MainWindow
 
     private ContextMenu CreateProjectContextMenu(ProjectProfile project)
     {
-        var open = new MenuItem { Header = "打开目录" };
+        var open = new MenuItem { Header = Localization.Strings.T("Project.Menu.Open"), Icon = ThemeTokens.Icon(AntDesignIconKind.FolderOpenOutlined) };
         open.Click += (_, _) => OpenProjectDirectory(project.Directory);
-        var create = new MenuItem { Header = "新建工作区" };
+        var create = new MenuItem { Header = Localization.Strings.T("Project.Menu.NewWorkspace"), Icon = ThemeTokens.Icon(AntDesignIconKind.PlusOutlined) };
         create.Click += async (_, _) => await Guard(async () => { SaveWorkspaceSnapshot(); RestoreWorkspaceSnapshot(project.Id); await CreateShellAsync(); });
-        var remove = new MenuItem { Header = "从列表移除目录（保留磁盘文件）" };
+        var relocate = new MenuItem { Header = Localization.Strings.T("Project.Menu.Relocate"), Icon = ThemeTokens.Icon(AntDesignIconKind.EditOutlined) };
+        relocate.Click += async (_, _) => await Guard(() => RelocateProjectDirectoryAsync(project));
+        var remove = new MenuItem { Header = Localization.Strings.T("Project.Menu.Remove"), IsDanger = true, Icon = ThemeTokens.Icon(AntDesignIconKind.DeleteOutlined) };
         remove.Click += async (_, _) => await Guard(() => RemoveProjectFromListAsync(project));
-        return new ContextMenu { ItemsSource = new object[] { open, create, new Separator(), remove } };
+        return new ContextMenu { ItemsSource = new object[] { open, create, relocate, new Separator(), remove } };
+
+    }
+
+    private async Task RelocateProjectDirectoryAsync(ProjectProfile project)
+    {
+        var picked = await StorageProvider.OpenFolderPickerAsync(new Avalonia.Platform.Storage.FolderPickerOpenOptions
+        {
+            Title = Localization.Strings.F("Project.RelocateTitle", project.Name),
+            AllowMultiple = false
+        });
+        var folder = picked.FirstOrDefault()?.Path.LocalPath;
+        if (string.IsNullOrWhiteSpace(folder) || !Directory.Exists(folder)) return;
+        var updated = new ProjectProfile
+        {
+            Id = project.Id, Name = project.Name, Directory = folder,
+            IsFavorite = project.IsFavorite, Environment = project.Environment
+        };
+        _store.SaveProject(updated);
+        var idx = _projects.FindIndex(p => p.Id == project.Id);
+        if (idx >= 0) _projects[idx] = updated;
+        RenderNavigation(); await RefreshGitStatusAsync(force: true);
+
     }
 
     private static void OpenProjectDirectory(string path)
@@ -138,7 +164,7 @@ public sealed partial class MainWindow
 
     private async Task RemoveProjectFromListAsync(ProjectProfile project)
     {
-        if (!await ConfirmAsync("从列表移除目录", $"将从列表移除「{project.Name}」，并结束该目录所有工作区的终端进程。磁盘目录和文件将保留，不会删除。")) return;
+        if (!await ConfirmAsync(Localization.Strings.T("Project.RemoveTitle"), Localization.Strings.F("Project.RemoveConfirm", project.Name))) return;
         foreach (var workspace in _layout.WorkspaceTabs.Where(w => w.ProjectId == project.Id).ToArray()) await CloseWorkspaceAsync(workspace);
         _store.DeleteProject(project.Id); _projects.RemoveAll(p => p.Id == project.Id);
         WorkspaceLayout.RemoveProject(_layout, project.Id);

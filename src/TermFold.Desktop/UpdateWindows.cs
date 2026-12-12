@@ -1,3 +1,4 @@
+using AtomUI.Desktop.Controls;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Input;
@@ -7,61 +8,40 @@ using Avalonia.Media;
 
 namespace TermFold.Desktop;
 
-/// <summary>Shared chrome for the update windows so they match the settings/rename dialogs.</summary>
+/// <summary>
+/// Shared frame of the update windows: an AtomUI window whose title bar carries the title and the close caption,
+/// with a padded body and a right-aligned action row, matching <see cref="FormDialog" />.
+/// </summary>
 internal abstract class UpdateWindowBase : Window
 {
-    protected readonly StackPanel Body = new() { Margin = new Thickness(24, 20, 24, 22), Spacing = 14 };
-    private readonly TextBlock _heading;
+    protected readonly StackPanel Body = new() { Margin = new Thickness(24, 12, 24, 20), Spacing = 14 };
 
     protected UpdateWindowBase(string title, double width)
     {
-        Title = title; Width = width; SizeToContent = SizeToContent.Height;
-        WindowDecorations = WindowDecorations.None; CanResize = false;
+        Title = title;
+        Width = width;
+        SizeToContent = SizeToContent.Height;
+        CanResize = false;
+        IsMinimizeCaptionButtonVisible = false;
+        IsMaximizeCaptionButtonVisible = false;
         WindowStartupLocation = WindowStartupLocation.CenterScreen;
-        Background = Brushes.Transparent;
-        TransparencyLevelHint = [WindowTransparencyLevel.Transparent];
-        _heading = new TextBlock { Text = title, FontSize = 18, FontWeight = FontWeight.SemiBold, VerticalAlignment = VerticalAlignment.Center };
-        _heading.PointerPressed += (_, e) => { if (e.GetCurrentPoint(this).Properties.IsLeftButtonPressed) BeginMoveDrag(e); };
-        var header = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto") };
-        header.Children.Add(_heading);
-        var close = new Button
-        {
-            Classes = { "title-icon" },
-            Content = new Avalonia.Controls.Shapes.Path
-            {
-                Data = Geometry.Parse("M1,1 L11,11 M11,1 L1,11"), Width = 12, Height = 12,
-                Stretch = Stretch.None, Classes = { "glyph-close" }
-            }
-        };
-        ToolTip.SetTip(close, "关闭");
-        close.Click += (_, _) => OnCloseRequested();
-        Grid.SetColumn(close, 1); header.Children.Add(close);
-        Body.Children.Add(header);
-        Body.Children.Add(new Border { Height = 1, Classes = { "dialog-rule" } });
-
-        var shell = new StackPanel();
-        shell.Children.Add(Body);
-        Content = new Border { Classes = { "dialog-shell" }, BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(12), Child = shell };
+        Content = Body;
     }
-
-    protected virtual void OnCloseRequested() => Close();
 
     protected void AddActions(params Control[] buttons)
     {
-        var row = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Spacing = 10 };
-        foreach (var button in buttons) row.Children.Add(button);
+        var row = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Spacing = 8 };
+        foreach (var button in buttons)
+        {
+            row.Children.Add(button);
+        }
+        Body.Children.Add(new Separator());
         Body.Children.Add(row);
     }
 
-    protected static Button FlatButton(string label) => new()
-    {
-        Content = label, Classes = { "flat" }, HorizontalContentAlignment = HorizontalAlignment.Center, Padding = new Thickness(16, 6)
-    };
+    protected static Button FlatButton(string label) => new() { Content = label };
 
-    protected static Button AccentButton(string label) => new()
-    {
-        Content = label, Classes = { "accent" }, HorizontalAlignment = HorizontalAlignment.Right
-    };
+    protected static Button AccentButton(string label) => new() { Content = label, ButtonType = ButtonType.Primary };
 }
 
 /// <summary>
@@ -71,31 +51,31 @@ internal abstract class UpdateWindowBase : Window
 internal sealed class UpdateDownloadWindow : UpdateWindowBase
 {
     private readonly UpdateCoordinator _coordinator;
-    private readonly ProgressBar _bar = new() { Minimum = 0, Maximum = 1, Height = 6, Value = 0 };
+    private readonly ProgressBar _bar = new() { Minimum = 0, Maximum = 1, Value = 0, IsProgressInfoVisible = false };
     private readonly TextBlock _percent = new() { FontSize = 12.5, FontWeight = FontWeight.SemiBold };
-    private readonly TextBlock _detail = new() { FontSize = 11, Classes = { "muted" }, VerticalAlignment = VerticalAlignment.Center };
+    private readonly TextBlock _detail = new() { FontSize = 11, Classes = { "secondary" }, VerticalAlignment = VerticalAlignment.Center };
     private readonly TextBlock _note = new()
     {
-        Text = "下载在后台进行：关闭此窗口或收起窗口都不会中断，完成后状态栏会提示安装。",
-        TextWrapping = TextWrapping.Wrap, FontSize = 11, Classes = { "muted" }
+        Text = Localization.Strings.T("Updates.DownloadNote"),
+        TextWrapping = TextWrapping.Wrap, FontSize = 11, Classes = { "secondary" }
     };
     private readonly Button _background;
 
     internal bool IsModal => false;
 
     internal UpdateDownloadWindow(UpdateCoordinator coordinator, string version)
-        : base("下载更新", 460)
+        : base(Localization.Strings.T("Updates.DownloadTitle"), 460)
     {
         _coordinator = coordinator;
-        Body.Children.Add(new TextBlock { Text = $"TermFold {version}", FontSize = 13, Classes = { "muted" } });
+        Body.Children.Add(new TextBlock { Text = $"TermFold {version}", FontSize = 13, Classes = { "secondary" } });
         Body.Children.Add(_bar);
         var stats = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,*") };
         stats.Children.Add(_percent); Grid.SetColumn(_detail, 1); stats.Children.Add(_detail);
         Body.Children.Add(stats);
         Body.Children.Add(_note);
-        _background = FlatButton("后台下载");
+        _background = FlatButton(Localization.Strings.T("Updates.Background"));
         _background.Click += (_, _) => Hide();
-        var cancel = FlatButton("取消下载");
+        var cancel = FlatButton(Localization.Strings.T("Updates.Cancel"));
         cancel.Click += (_, _) => { _coordinator.CancelDownload(); Hide(); };
         AddActions(_background, cancel);
         AddHandler(KeyDownEvent, (_, e) =>
@@ -106,7 +86,24 @@ internal sealed class UpdateDownloadWindow : UpdateWindowBase
         Refresh();
     }
 
-    protected override void OnCloseRequested() => Hide();
+    private bool _closeForReal;
+
+    /// <summary>Closes the window for good; every other close request only hides it, the transfer continues.</summary>
+    internal void CloseForReal()
+    {
+        _closeForReal = true;
+        Close();
+    }
+
+    protected override void OnClosing(WindowClosingEventArgs e)
+    {
+        if (!_closeForReal)
+        {
+            e.Cancel = true;
+            Hide();
+        }
+        base.OnClosing(e);
+    }
 
     internal void Refresh()
     {
@@ -115,10 +112,10 @@ internal sealed class UpdateDownloadWindow : UpdateWindowBase
         _bar.Value = fraction;
         _percent.Text = $"{fraction * 100:0}%";
         _detail.Text = progress is null || progress.Received <= 0
-            ? "正在连接…"
+            ? Localization.Strings.T("Updates.Connecting")
             : $"{Size(progress.Received)} / {Size(progress.Total)}"
               + (progress.BytesPerSecond > 1 ? $"  ·  {Size((long)progress.BytesPerSecond)}/s" : "")
-              + (progress.Remaining is { } remaining && remaining.TotalSeconds < 3600 ? $"  ·  剩余 {remaining:mm\\:ss}" : "");
+              + (progress.Remaining is { } remaining && remaining.TotalSeconds < 3600 ? Localization.Strings.F("Updates.Remaining", remaining.ToString("mm\\:ss")) : "");
         _background.IsEnabled = _coordinator.Stage is UpdateStage.Downloading;
         if (_coordinator.Stage is UpdateStage.Ready or UpdateStage.Failed) Hide();
     }
@@ -139,31 +136,34 @@ internal sealed class UpdateDownloadWindow : UpdateWindowBase
 internal sealed class UpdateInstallWindow : UpdateWindowBase
 {
     private readonly TermFold.Data.UpdateInstallPlan _plan;
-    private readonly ProgressBar _bar = new() { Minimum = 0, Maximum = 1, Height = 6, Value = 0 };
-    private readonly TextBlock _step = new() { FontSize = 12.5, Classes = { "muted" }, TextWrapping = TextWrapping.Wrap };
-    private readonly TextBlock _error = new() { FontSize = 12, TextWrapping = TextWrapping.Wrap, Foreground = Brushes.IndianRed, IsVisible = false };
+    private readonly ProgressBar _bar = new() { Minimum = 0, Maximum = 1, Value = 0, IsProgressInfoVisible = false };
+    private readonly TextBlock _step = new() { FontSize = 12.5, Classes = { "secondary" }, TextWrapping = TextWrapping.Wrap };
+    private readonly Alert _error = new() { Type = AlertType.Error, IsShowIcon = true, IsVisible = false };
     private readonly Button _close;
     private bool _running = true;
 
-    internal UpdateInstallWindow(TermFold.Data.UpdateInstallPlan plan) : base("正在安装更新", 480)
+    internal UpdateInstallWindow(TermFold.Data.UpdateInstallPlan plan) : base(Localization.Strings.T("Updates.InstallTitle"), 480)
     {
         _plan = plan;
-        Body.Children.Add(new TextBlock { Text = $"TermFold {plan.Version}", FontSize = 13, Classes = { "muted" } });
+        Body.Children.Add(new TextBlock { Text = $"TermFold {plan.Version}", FontSize = 13, Classes = { "secondary" } });
         Body.Children.Add(_bar);
         Body.Children.Add(_step);
         Body.Children.Add(_error);
-        _close = FlatButton("关闭");
+        _close = FlatButton(Localization.Strings.T("Dialog.Close"));
         _close.IsVisible = false;
         _close.Click += (_, _) => Close();
         AddActions(_close);
         Opened += async (_, _) => await RunAsync();
     }
 
-    protected override void OnCloseRequested()
+    protected override void OnClosing(WindowClosingEventArgs e)
     {
         // Files are being replaced; closing mid-way could leave a half-copied installation.
-        if (_running) return;
-        Close();
+        if (_running)
+        {
+            e.Cancel = true;
+        }
+        base.OnClosing(e);
     }
 
     private async Task RunAsync()
@@ -178,14 +178,15 @@ internal sealed class UpdateInstallWindow : UpdateWindowBase
             var success = await UpdateRunner.ApplyAsync(_plan, progress);
             if (success)
             {
-                _step.Text = "安装完成，正在启动新版本…";
+                _step.Text = Localization.Strings.T("Updates.InstallDone");
                 _bar.Value = 1;
                 await Task.Delay(900);
+                _running = false;
                 Close();
             }
             else
             {
-                ShowFailure("本次更新未完成，已恢复到之前的版本。");
+                ShowFailure(Localization.Strings.T("Updates.InstallFailed"));
             }
         }
         catch (Exception ex)
@@ -198,9 +199,10 @@ internal sealed class UpdateInstallWindow : UpdateWindowBase
 
     private void ShowFailure(string message)
     {
-        _error.Text = message;
+        _error.Message = message;
         _error.IsVisible = true;
-        _step.Text = "已停止";
+        _bar.Status = AtomUI.Controls.ProgressStatus.Exception;
+        _step.Text = Localization.Strings.T("Updates.Stopped");
         _close.IsVisible = true;
     }
 }

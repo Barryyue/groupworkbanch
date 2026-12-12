@@ -295,6 +295,28 @@ static async Task<int> SmokeAsync(string[] args)
         Check(recording.Text.Contains("ENV=" + B64("value with spaces 中文")), "restored launch restarts with correct env and argv");
         await recording.StopAsync(); current.Dispose(); current = null;
         await client.StopAsync(restored.Id);
+
+        // Verify resume mode uses ResumeArguments without overwriting original Arguments, and falls back when empty.
+        var resumeArgs = new[] { "--child" }.Concat(expectedArgs.Take(4)).Append("RESUME_ARG_MARKER").ToArray();
+        var resumable = await client.CreateAsync(spec with { Id = "resume-check", Name = "ResumeCheck", ResumeArguments = resumeArgs });
+        await client.StopAsync(resumable.Id);
+        var resumed = await client.RestartAsync(resumable.Id, "resume");
+        current = await client.AttachAsync(resumed.Id); recording = new Recorder(current.ReaderStream);
+        await recording.WaitContains("ARG4=" + B64("RESUME_ARG_MARKER"));
+        Check(resumed.Launch.Arguments.SequenceEqual(spec.Arguments) && resumed.Launch.ResumeArguments.SequenceEqual(resumeArgs), "resume restart uses ResumeArguments and preserves original Arguments");
+        await recording.StopAsync(); current.Dispose(); current = null;
+        await client.StopAsync(resumable.Id);
+        await client.DeleteAsync(resumable.Id);
+
+        var noResume = await client.CreateAsync(spec with { Id = "no-resume-check", Name = "NoResumeCheck" });
+        await client.StopAsync(noResume.Id);
+        var fallback = await client.RestartAsync(noResume.Id, "resume");
+        current = await client.AttachAsync(fallback.Id); recording = new Recorder(current.ReaderStream);
+        await recording.WaitContains("ARG4=" + B64(expectedArgs[4]));
+        Check(true, "resume restart with empty ResumeArguments falls back to original Arguments");
+        await recording.StopAsync(); current.Dispose(); current = null;
+        await client.StopAsync(noResume.Id);
+        await client.DeleteAsync(noResume.Id);
         Check(await client.DeleteAsync(restored.Id) && !(await client.ListAsync()).Any(s => s.Id == restored.Id), "exited session deletion removes persisted host history");
         Check(await client.DeleteAsync(restored.Id), "deleting an already removed session is idempotent");
         var info = await client.GetHostInfoAsync();
@@ -334,6 +356,46 @@ static async Task<int> SmokeAsync(string[] args)
             await quiet.EnsureHostAsync(); hostPids.Add(quiet.HostProcessId!.Value);
             Check((await quiet.ListAsync()).Single().RestoredFromState, "graceful shutdown preserves history for next start");
             await quiet.ShutdownAsync();
+        }
+        // Verify protocol v2 event subscription (snapshot -> upsert -> exited -> removed) and coded errors.
+        {
+            await client.EnsureHostAsync(); hostPids.Add(client.HostProcessId!.Value);
+            using var subCts = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+            var events = new System.Threading.Channels.Channel<SessionEvent>[1];
+            events[0] = System.Threading.Channels.Channel.CreateUnbounded<SessionEvent>();
+            var subTask = Task.Run(() => client.SubscribeEventsAsync(ev => { events[0].Writer.TryWrite(ev); return Task.CompletedTask; }, subCts.Token));
+            var snap = await events[0].Reader.ReadAsync(subCts.Token);
+            Check(snap.Kind == "snapshot" && snap.Sessions is not null, "subscribe-events pushes initial snapshot");
+            var evSession = await client.CreateAsync(spec with { Id = "ev-check", Name = "EventCheck" });
+            SessionEvent? upsert = null;
+            while (upsert is null)
+            {
+                var next = await events[0].Reader.ReadAsync(subCts.Token);
+                if (next.Kind == "upsert" && next.Session?.Id == "ev-check") upsert = next;
+            }
+            Check(upsert.Session!.State == "running", "subscribe-events pushes upsert on create");
+            await client.StopAsync(evSession.Id);
+            SessionEvent? exitedEv = null;
+            while (exitedEv is null)
+            {
+                var next = await events[0].Reader.ReadAsync(subCts.Token);
+                if (next.Kind == "upsert" && next.Session?.Id == "ev-check" && next.Session.State == "exited") exitedEv = next;
+            }
+            Check(exitedEv.Session!.State == "exited", "subscribe-events pushes upsert on exit");
+            await client.DeleteAsync(evSession.Id);
+            SessionEvent? removedEv = null;
+            while (removedEv is null)
+            {
+                var next = await events[0].Reader.ReadAsync(subCts.Token);
+                if (next.Kind == "removed" && next.SessionId == "ev-check") removedEv = next;
+            }
+            Check(true, "subscribe-events pushes removed on delete");
+            subCts.Cancel();
+            try { await subTask; } catch (OperationCanceledException) { }
+
+            try { await client.RenameAsync("missing-session-id", "NewName"); Check(false, "expected coded not-found"); }
+            catch (SessionException ex) { Check(ex.Code == ErrorCodes.NotFound, "v2 error responses carry structured Code"); }
+            await client.ShutdownAsync();
         }
         Check(true, "all host/session smoke scenarios completed");
         Console.WriteLine("Smoke artifacts: " + temp);

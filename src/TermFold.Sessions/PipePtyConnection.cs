@@ -28,6 +28,9 @@ public sealed class PipePtyConnection : IPtyConnection
     private int _reconnectCount;
     public int ReconnectCount => Volatile.Read(ref _reconnectCount);
     private int _disposed;
+    private readonly object _resizeGate = new();
+    private (int Columns, int Rows)? _pendingResize;
+    private bool _resizeRunning;
     private readonly Task _receive;
     public string SessionId { get; }
     public long ReplayStart { get; }
@@ -159,6 +162,16 @@ public sealed class PipePtyConnection : IPtyConnection
             return;
         }
     }
+    private async Task SendAsync(string action, object? payload, CancellationToken cancellationToken)
+    {
+        ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, _closed.Token);
+        timeout.CancelAfter(_requestTimeout);
+        await _writeGate.WaitAsync(timeout.Token).ConfigureAwait(false);
+        try { await Wire.WriteAsync(_writer, Message.Create(null, action, payload), timeout.Token).ConfigureAwait(false); }
+        finally { _writeGate.Release(); }
+    }
+
     private async Task RequestAsync(string action, object? payload, CancellationToken cancellationToken)
     {
         ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
@@ -183,15 +196,44 @@ public sealed class PipePtyConnection : IPtyConnection
         if (milliseconds < -1) throw new ArgumentOutOfRangeException(nameof(milliseconds));
         return _exit.Task.Wait(milliseconds);
     }
+    /// <summary>
+    /// Called by the terminal control on the UI thread during layout, so it must never wait for the host:
+    /// a slow or reconnecting host would otherwise freeze the window for up to the request timeout.
+    /// Sizes are coalesced and sent in the background; only the latest pending size is delivered.
+    /// Resizing is best-effort (a final layout pass can arrive after the shell exits); use
+    /// <see cref="ResizeAsync"/> to observe host errors.
+    /// </summary>
     public void Resize(int cols, int rows)
     {
-        // TerminalView can deliver one final layout pass after the shell exits. Resizing is
-        // best-effort in that race; an ended PTY must not crash Avalonia's render loop.
-        try { ResizeAsync(cols, rows).GetAwaiter().GetResult(); }
-        catch (SessionException ex) when (ex.Message.Contains("Session has exited", StringComparison.OrdinalIgnoreCase)) { }
-        catch (IOException) { if (!HasExited && ConnectionError is null && Volatile.Read(ref _disposed) == 0) throw; }
-        catch (ObjectDisposedException) { }
-        catch (OperationCanceledException) { }
+        if (Volatile.Read(ref _disposed) != 0 || HasExited) return;
+        lock (_resizeGate)
+        {
+            _pendingResize = (cols, rows);
+            if (_resizeRunning) return;
+            _resizeRunning = true;
+        }
+        _ = Task.Run(FlushResizesAsync);
+    }
+
+    private async Task FlushResizesAsync()
+    {
+        while (true)
+        {
+            (int Columns, int Rows) size;
+            lock (_resizeGate)
+            {
+                if (_pendingResize is not { } next || Volatile.Read(ref _disposed) != 0 || HasExited)
+                {
+                    _pendingResize = null;
+                    _resizeRunning = false;
+                    return;
+                }
+                size = next;
+                _pendingResize = null;
+            }
+            try { await ResizeAsync(size.Columns, size.Rows).ConfigureAwait(false); }
+            catch (Exception ex) when (ex is SessionException or IOException or ObjectDisposedException or OperationCanceledException or InvalidDataException) { }
+        }
     }
     public Task ResizeAsync(int columns, int rows, CancellationToken cancellationToken = default) => RequestAsync("resize", new ResizeRequest(columns, rows), cancellationToken);
     public void Kill() => KillAsync().GetAwaiter().GetResult();
@@ -226,7 +268,7 @@ public sealed class PipePtyConnection : IPtyConnection
                 while (!buffer.IsEmpty)
                 {
                     var count = Math.Min(buffer.Length, 64 * 1024);
-                    await connection.RequestAsync("input", new InputRequest(buffer[..count].ToArray()), cancellationToken).ConfigureAwait(false);
+                    await connection.SendAsync("input", new InputRequest(buffer[..count].ToArray()), cancellationToken).ConfigureAwait(false);
                     buffer = buffer[count..];
                 }
             }

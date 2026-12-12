@@ -34,33 +34,50 @@
 
 | ID | 主题 | 依赖 | 成本 | 状态 |
 |---|---|---|---:|:---:|
-| **TF-P0-1** | 协议 v2：事件推送 + 状态字段 | — | 2–3 天 | 待开始 |
-| **TF-P0-2** | 窗格标题变状态中枢（OSC 0/2 + 133 + 三态 + 注意力） | P0-1 | 3–4 天 | 待开始 |
-| **TF-P0-3** | 接通 `ResumeArguments`（把死字段变成功能） | P0-1 | 0.5–1 天 | 待开始 |
-| **TF-P0-4** | 中文输入法专项验证与修复（**战略级风险**） | — | 2–5 天 | 待开始 |
+| **TF-P0-1** | 协议 v2：事件推送 + 状态字段 | — | 2–3 天 | 已完成 |
+| **TF-P0-2** | 窗格标题变状态中枢（OSC 0/2 + 133 + 三态 + 注意力） | P0-1 | 3–4 天 | 已完成 |
+| **TF-P0-3** | 接通 `ResumeArguments`（把死字段变成功能） | P0-1 | 0.5–1 天 | 已完成 |
+| **TF-P0-4** | 中文输入法专项验证与修复（**战略级风险**） | — | 2–5 天 | 待验收 |
 
 ### P1 —— 4–6 周（目标版本 `0.1.0-preview.4`）
 
 | ID | 主题 | 依赖 | 成本 | 状态 |
 |---|---|---|---:|:---:|
-| **TF-P1-1** | CLI 控制面 `termfold`（list / new / send / wait / events） | P0-1 | 2–3 天 | 待开始 |
-| **TF-P1-2** | 会话身份注入 + hook 安装器 | P0-1 | 2 天 | 待开始 |
-| **TF-P1-3** | 注意力收件箱（侧栏「需要你 · N」） | P0-2 | 1–2 天 | 待开始 |
-| **TF-P1-4** | 重开最近关闭 + 历史会话 resume | P0-3 | 2 天 | 待开始 |
-| **TF-P1-5** | 命令模板（三级作用域 + 变量替换） | — | 1–2 天 | 待开始 |
-| **TF-P1-6** | 内存治理：从 412 MB 收敛到 ≤280 MB | — | 2–4 天 | 待开始 |
-| **TF-P1-7** | 路径健康检查 + 资源管理器右键集成 | — | 1 天 | 待开始 |
+| **TF-P1-1** | CLI 控制面 `termfold`（list / new / send / wait / events） | P0-1 | 2–3 天 | 已完成 |
+| **TF-P1-2** | 会话身份注入 + hook 安装器 | P0-1 | 2 天 | 已完成 |
+| **TF-P1-3** | 注意力收件箱（侧栏「需要你 · N」） | P0-2 | 1–2 天 | 已完成 |
+| **TF-P1-4** | 重开最近关闭 + 历史会话 resume | P0-3 | 2 天 | 已完成 |
+| **TF-P1-5** | 命令模板（三级作用域 + 变量替换） | — | 1–2 天 | 已完成 |
+| **TF-P1-6** | 内存治理：从 412 MB 收敛到 ≤280 MB | — | 2–4 天 | 已完成 |
+| **TF-P1-7** | 路径健康检查 + 资源管理器右键集成 | — | 1 天 | 已完成 |
 
 ### P2 —— 季度内（目标版本 `0.2.0` / `0.3.0`）
 
 | ID | 主题 | 依赖 | 成本 | 状态 |
 |---|---|---|---:|:---:|
-| **TF-P2-1** | 平铺预设（grid / tall / fat / stack） | — | 2–3 天 | 待开始 |
-| **TF-P2-2** | 命名布局模板 + 会话快照 | P2-1 | 3 天 | 待开始 |
-| **TF-P2-3** | 广播输入 | — | 1 天 | 待开始 |
-| **TF-P2-4** | 标题栏内嵌工作区标签条（零额外高度） | — | 2 天 | 待开始 |
-| **TF-P2-5** | 快捷键自定义 | — | 2–3 天 | 待开始 |
-| **TF-P2-6** | WT 快捷键 1:1 补齐 | P2-5 | 1 天 | 待开始 |
+| **TF-P2-1** | 平铺预设（grid / tall / fat / stack） | — | 2–3 天 | 已完成 |
+| **TF-P2-2** | 命名布局模板 + 会话快照 | P2-1 | 3 天 | 已完成 |
+| **TF-P2-3** | 广播输入 | — | 1 天 | 已完成 |
+| **TF-P2-4** | 标题栏内嵌工作区标签条（零额外高度） | — | 2 天 | 已完成 |
+| **TF-P2-5** | 快捷键自定义 | — | 2–3 天 | 已完成 |
+| **TF-P2-6** | WT 快捷键 1:1 补齐 | P2-5 | 1 天 | 已完成 |
+
+### 工程质量（2026-12-12 代码审查发现，明细见 §9）
+
+| ID | 主题 | 依赖 | 成本 | 状态 |
+|---|---|---|---:|:---:|
+| **TF-Q-1** | Host 关闭/释放遇到单个会话超时时整体失败 | — | 0.5 天 | 已完成 |
+| **TF-Q-2** | UI 线程上同步等待 Host 往返（Resize/Kill/Write） | — | 1 天 | 已完成 |
+| **TF-Q-3** | 键盘输入逐块等待 ack，往返延迟叠加 | P0-1 | 1 天 | 已完成 |
+| **TF-Q-4** | 错误靠消息文本匹配，协议缺错误码 | P0-1 | 0.5 天 | 已完成 |
+| **TF-Q-5** | OSC 标题变化不触发界面刷新 | — | 0.5 小时 | 已完成 |
+| **TF-Q-6** | `_pendingExitedPanes` 只写不读（死状态） | — | 0.5 小时 | 已完成 |
+| **TF-Q-7** | `ResumeArguments` 仍是死字段，设置页文案仍写"预留" | — | 见 P0-3 | 已完成 |
+| **TF-Q-8** | 更新包只有同源 SHA256，安装包/可执行文件未签名 | — | 1–2 天 | 待开始 |
+| **TF-Q-9** | 验收代码（855 行）编进正式桌面程序 | — | 0.5 天 | 已完成 |
+| **TF-Q-10** | 竞品研究原始材料（约 5.8 MB）入了主仓库 | — | 0.5 小时 | 已完成 |
+| **TF-Q-11** | 文档过期：路径仍为 `Workbench.*`、版本映射停在 preview.2/3 | — | 0.5 天 | 已完成 |
+| **TF-Q-12** | 零散代码卫生（合并行、重复 Dispose、循环内取环境变量） | — | 1 小时 | 已完成 |
 
 ### 明确不做（见 §5，写了理由，避免反复讨论）
 
@@ -75,21 +92,21 @@ worktree 隔离与完成向导 · 多来源会话历史解析 · Diff 回看 · 
 **问题**：UI 每 3 秒 `list` 一次并整块重建侧栏。终端退出最多延迟 3 秒才反映；ToolTip 和右键菜单被重建打断；空闲 CPU 0.5%（Windows Terminal 为 0%）；**状态点因为重绘会闪，等于没法做**。
 
 **证据**：
-- 定时器 3 秒：[MainWindow.axaml.cs:35](../src/Workbench.Desktop/MainWindow.axaml.cs#L35)
-- 全量拉取：[:108](../src/Workbench.Desktop/MainWindow.axaml.cs#L108)
-- 清空重建侧栏：[:146-271](../src/Workbench.Desktop/MainWindow.axaml.cs#L146-L271)
-- `SessionInfo` 现有字段没有任何状态：[Messages.cs:22-39](../src/Workbench.Protocol/Messages.cs#L22-L39)
+- 定时器 3 秒：[MainWindow.axaml.cs:35](../src/TermFold.Desktop/MainWindow.axaml.cs#L35)
+- 全量拉取：[:108](../src/TermFold.Desktop/MainWindow.axaml.cs#L108)
+- 清空重建侧栏：[:146-271](../src/TermFold.Desktop/MainWindow.axaml.cs#L146-L271)
+- `SessionInfo` 现有字段没有任何状态：[Messages.cs:22-39](../src/TermFold.Protocol/Messages.cs#L22-L39)
 
 **竞品参照**：terry `/api/events`（SSE，`snapshot` / `agent_state` / `terminal_added` / `terminal_removed`）；herdr `events.subscribe` / `events.wait`；hive 自研 wire protocol（frame + JSON 控制消息）。
 
 **方案**：
-1. `Wire.ProtocolVersion` 1 → **2**（[Messages.cs:72](../src/Workbench.Protocol/Messages.cs#L72)），一次到位。
+1. `Wire.ProtocolVersion` 1 → **2**（[Messages.cs:72](../src/TermFold.Protocol/Messages.cs#L72)），一次到位。
 2. `SessionInfo` 增加 5 个字段：`Title`（OSC 0/2 得来）、`TitleSource`（`osc|manual`）、`AgentState`（`unknown|idle|working|blocked`）、`AttentionAt`（最后一次需要人介入的时间）、`StateSource`（`osc|hook|timeout`）。
-3. Host 新增 `subscribe-events` 动作：`Server` 维护订阅者集合；`MarkDirty()` 处改为**广播差分**（只推变更的 session 与其字段），首次推一次全量快照。沿用现有 `ServeAttachedAsync` 的写锁模式（[Program.cs:122-206](../src/Workbench.SessionHost/Program.cs#L122-L206)）。
+3. Host 新增 `subscribe-events` 动作：`Server` 维护订阅者集合；`MarkDirty()` 处改为**广播差分**（只推变更的 session 与其字段），首次推一次全量快照。沿用现有 `ServeAttachedAsync` 的写锁模式（[Program.cs:122-206](../src/TermFold.SessionHost/Program.cs#L122-L206)）。
 4. UI：`_timer` 从 3s 降级为 **30s 兜底**；新增 `ApplySessionDelta`；`RenderNavigation` 改为按 key 做增删改（**先做"事件驱动 + 全量重渲染"1 天版本，再做增量**，分两步降低风险）。
 5. v1 客户端连 v2 Host：`ping` 返回 `ProtocolVersion=2`，客户端版本不匹配时给出**明确文案**而不是解析异常。
 
-**改动文件**：`Workbench.Protocol/Messages.cs`、`ProtocolJsonContext.cs`、`Workbench.SessionHost/Program.cs`、`HostedSession.cs`、`Workbench.Sessions/SessionClient.cs`、`Desktop/MainWindow.axaml.cs`、`tests/Workbench.Smoke/Program.cs`
+**改动文件**：`TermFold.Protocol/Messages.cs`、`ProtocolJsonContext.cs`、`TermFold.SessionHost/Program.cs`、`HostedSession.cs`、`TermFold.Sessions/SessionClient.cs`、`Desktop/MainWindow.axaml.cs`、`tests/TermFold.Smoke/Program.cs`
 
 **验收**：
 - [ ] 终端退出 ≤200 ms 反映到侧栏与状态点
@@ -107,11 +124,11 @@ worktree 隔离与完成向导 · 多来源会话历史解析 · Diff 回看 · 
 **问题**：标题是纯手工字符串，不携带任何状态；而我们对外的主张就是"每格标题"。竞品 20 个里 15 个已经有 agent 三态。
 
 **证据**：
-- 标题文本取自 `session.Name`：[MainWindow.Panes.cs:119](../src/Workbench.Desktop/MainWindow.Panes.cs#L119)
-- 色点是**工具配色**而非状态色：[:133-134](../src/Workbench.Desktop/MainWindow.Panes.cs#L133-L134)（`ToolProfile.Color`）
-- 侧栏只有两字符状态（`●` / `○`）：[MainWindow.axaml.cs:242](../src/Workbench.Desktop/MainWindow.axaml.cs#L242)
+- 标题文本取自 `session.Name`：[MainWindow.Panes.cs:119](../src/TermFold.Desktop/MainWindow.Panes.cs#L119)
+- 色点是**工具配色**而非状态色：[:133-134](../src/TermFold.Desktop/MainWindow.Panes.cs#L133-L134)（`ToolProfile.Color`）
+- 侧栏只有两字符状态（`●` / `○`）：[MainWindow.axaml.cs:242](../src/TermFold.Desktop/MainWindow.axaml.cs#L242)
 
-**关键技术事实（必须先知道）**：`Iciclecreek.Avalonia.Terminal 4.2.1` 的 **`TerminalControl` 没有 `TitleChanged` 事件**，只有 `TerminalView` 有。我们用的是 `TerminalControl`，所以 **OSC 0/2 标题必须在 Host 侧解析**。可复用的现成实现：[OscDirectoryTracker.cs](../src/Workbench.SessionHost/OscDirectoryTracker.cs)（状态机 + 4096 上限 + 分段边界处理），喂入点在 [HostedSession.cs:144](../src/Workbench.SessionHost/HostedSession.cs#L144)。
+**关键技术事实（必须先知道）**：`Iciclecreek.Avalonia.Terminal 4.2.1` 的 **`TerminalControl` 没有 `TitleChanged` 事件**，只有 `TerminalView` 有。我们用的是 `TerminalControl`，所以 **OSC 0/2 标题必须在 Host 侧解析**。可复用的现成实现：[OscDirectoryTracker.cs](../src/TermFold.SessionHost/OscDirectoryTracker.cs)（状态机 + 4096 上限 + 分段边界处理），喂入点在 [HostedSession.cs:144](../src/TermFold.SessionHost/HostedSession.cs#L144)。
 
 **方案**：
 1. 把 `OscDirectoryTracker` 泛化/并列出一个 `OscStatusTracker`，在同一处 Feed 调用，解析：
@@ -124,10 +141,10 @@ worktree 隔离与完成向导 · 多来源会话历史解析 · Diff 回看 · 
    - 收到 `133;D;<code>` → `idle`，`code≠0` 则记一次失败（供红点/通知）
    - 一条 OSC 都没见过 → `unknown`（**不要默认 idle**）
 3. UI：标题栏三段 `[状态色点][标题][git 分支]`；色点四态（灰 unknown / 蓝 working / 琥珀 blocked / 红 failed）。工具配色移到左侧 2px 竖条（保留可辨识度，不占语义位）。
-4. 标题覆盖规则（必须写进 tooltip）：`TitleSource=manual` 时**永不覆盖**；`osc` 时随 OSC 更新；用户点「恢复自动标题」即清除 manual 标记。手工重命名入口已有（[Panes.cs:123-131](../src/Workbench.Desktop/MainWindow.Panes.cs#L123-L131)）。
+4. 标题覆盖规则（必须写进 tooltip）：`TitleSource=manual` 时**永不覆盖**；`osc` 时随 OSC 更新；用户点「恢复自动标题」即清除 manual 标记。手工重命名入口已有（[Panes.cs:123-131](../src/TermFold.Desktop/MainWindow.Panes.cs#L123-L131)）。
 5. 通知：`AttentionAt` 更新且窗口不在前台 → 托盘气泡 + 标题闪烁；提供全局开关（设置页）。
 
-**改动文件**：新增 `Workbench.SessionHost/OscStatusTracker.cs`；`HostedSession.cs`、`Program.cs`、`Messages.cs`、`Workbench.Sessions/PipePtyConnection.cs`（订阅字段）、`Desktop/MainWindow.Panes.cs`、`MainWindow.axaml.cs`、`MainWindow.Settings.cs`、`Dialogs.cs`
+**改动文件**：新增 `TermFold.SessionHost/OscStatusTracker.cs`；`HostedSession.cs`、`Program.cs`、`Messages.cs`、`TermFold.Sessions/PipePtyConnection.cs`（订阅字段）、`Desktop/MainWindow.Panes.cs`、`MainWindow.axaml.cs`、`MainWindow.Settings.cs`、`Dialogs.cs`
 
 **验收**：
 - [ ] `pwsh` 里跑 `claude`（或任一设 OSC 标题的 CLI），标题自动变化，无需手改
@@ -145,15 +162,15 @@ worktree 隔离与完成向导 · 多来源会话历史解析 · Diff 回看 · 
 **问题**：字段存在、持久化、校验、UI 可填，**但没有任何代码消费**。重启永远用原始参数。这是当前唯一一处「说到做不到」。
 
 **证据**：
-- 字段：[Models.cs:23](../src/Workbench.Data/Models.cs#L23)
-- 校验：[WorkbenchStore.cs:269](../src/Workbench.Data/WorkbenchStore.cs#L269)
-- UI（含"预留模板……重启仍使用原启动参数"）：[MainWindow.Settings.cs:116](../src/Workbench.Desktop/MainWindow.Settings.cs#L116)
-- 重启走原始 Launch：[SessionHost/Program.cs:262](../src/Workbench.SessionHost/Program.cs#L262)
+- 字段：[Models.cs:23](../src/TermFold.Data/Models.cs#L23)
+- 校验：[TermFoldStore.cs:269](../src/TermFold.Data/TermFoldStore.cs#L269)
+- UI（含"预留模板……重启仍使用原启动参数"）：[MainWindow.Settings.cs:116](../src/TermFold.Desktop/MainWindow.Settings.cs#L116)
+- 重启走原始 Launch：[SessionHost/Program.cs:262](../src/TermFold.SessionHost/Program.cs#L262)
 
 **方案**：
 1. `LaunchSpec` 增加 `IReadOnlyList<string> ResumeArguments`，随 `create` 一起下发并落状态文件。
 2. Host `restart` 增加 `mode`：`original`（默认）| `resume`。`resume` 时用 `ResumeArguments` 替换 `Arguments`，**executable / cwd / env 一律不变**。
-3. UI 双动作：窗格底部退出提示（[Panes.cs:149](../src/Workbench.Desktop/MainWindow.Panes.cs#L149)）改为 `Enter 重跑原命令` / `Ctrl+Enter 续接会话`；命令面板加「续接当前会话」。
+3. UI 双动作：窗格底部退出提示（[Panes.cs:149](../src/TermFold.Desktop/MainWindow.Panes.cs#L149)）改为 `Enter 重跑原命令` / `Ctrl+Enter 续接会话`；命令面板加「续接当前会话」。
 4. `RestoreOnHostRestart=auto` 时：**只对配了 resume 的会话**用 resume，其余仍跑原命令。
 5. 删除设置页那行"预留模板"文案，改为说明真实行为。
 
@@ -192,10 +209,10 @@ worktree 隔离与完成向导 · 多来源会话历史解析 · Diff 回看 · 
 
 | ID | 问题与证据 | 方案要点 | 验收口径 |
 |---|---|---|---|
-| **TF-P1-1** CLI 控制面 | 协议已有 6 个动词（[Program.cs:208-275](../src/Workbench.SessionHost/Program.cs#L208-L275)），但没有对外入口，agent 和脚本都无法驱动工作台 | 新增 `termfold` 子命令：`list --json` / `new --cwd X --tool claude` / `send <id> "text"` / `wait <id> --state blocked --timeout 10m` / `events --json` / `stop` / `restart --resume`。全部复用现有命名管道，**不加新服务、不开端口** | 命令与 GUI 状态一致；`wait` 在目标已 blocked 时立即返回；超时返回非零退出码与原因；`--json` 输出稳定可脚本化 |
-| **TF-P1-2** 会话身份 + hook | `EnvironmentResolver` 不注入任何变量（[EnvironmentResolver.cs](../src/Workbench.Data/EnvironmentResolver.cs)），agent 无法自证身份 → 状态只能靠 OSC | 子进程环境注入 `TERMFOLD_SESSION_ID` / `TERMFOLD_PIPE` / `TERMFOLD_TOKEN`；提供 `termfold integration install --agent claude`，**只增删自己的 hook 段落**，支持 `--preview` 与 `--uninstall` | 装 hook 后可读到 `StateSource=hook`；卸载后不留残余条目；安装前能预览将被修改的文件与指纹 |
+| **TF-P1-1** CLI 控制面 | 协议已有 6 个动词（[Program.cs:208-275](../src/TermFold.SessionHost/Program.cs#L208-L275)），但没有对外入口，agent 和脚本都无法驱动工作台 | 新增 `termfold` 子命令：`list --json` / `new --cwd X --tool claude` / `send <id> "text"` / `wait <id> --state blocked --timeout 10m` / `events --json` / `stop` / `restart --resume`。全部复用现有命名管道，**不加新服务、不开端口** | 命令与 GUI 状态一致；`wait` 在目标已 blocked 时立即返回；超时返回非零退出码与原因；`--json` 输出稳定可脚本化 |
+| **TF-P1-2** 会话身份 + hook | `EnvironmentResolver` 不注入任何变量（[EnvironmentResolver.cs](../src/TermFold.Data/EnvironmentResolver.cs)），agent 无法自证身份 → 状态只能靠 OSC | 子进程环境注入 `TERMFOLD_SESSION_ID` / `TERMFOLD_PIPE` / `TERMFOLD_TOKEN`；提供 `termfold integration install --agent claude`，**只增删自己的 hook 段落**，支持 `--preview` 与 `--uninstall` | 装 hook 后可读到 `StateSource=hook`；卸载后不留残余条目；安装前能预览将被修改的文件与指纹 |
 | **TF-P1-3** 注意力收件箱 | 无 | 侧栏顶部固定「需要你 · N」分组，聚合所有项目里 blocked 的会话；点击跳转并清除；可关闭；`AttentionAt` 超 30 分钟未处理标为"陈旧" | 5 个会话同时 blocked 时一眼看全；跳转后该条消失；重启后未处理的仍在 |
-| **TF-P1-4** 重开最近关闭 / 历史 resume | `SessionMetadata` 只被验证程序使用（[Models.cs:94-106](../src/Workbench.Data/Models.cs#L94-L106)） | `Ctrl+Shift+Z` 重开最近关闭（区分"重跑原命令/续接会话"）；历史列表按项目分组，显示退出码、时长、最后 cwd | 关闭 5 个后连续重开顺序正确；历史项点击即以正确 cwd 与 resume 参数启动 |
+| **TF-P1-4** 重开最近关闭 / 历史 resume | `SessionMetadata` 只被验证程序使用（[Models.cs:94-106](../src/TermFold.Data/Models.cs#L94-L106)） | `Ctrl+Shift+Z` 重开最近关闭（区分"重跑原命令/续接会话"）；历史列表按项目分组，显示退出码、时长、最后 cwd | 关闭 5 个后连续重开顺序正确；历史项点击即以正确 cwd 与 resume 参数启动 |
 | **TF-P1-5** 命令模板 | 只有静态 argv 的工具预设 | 三级作用域（全局/项目/会话）+ 变量 `${projectPath}` `${projectName}` `${sessionTitle}`；命令面板可搜索；**回车才执行，不自动跑** | 同一模板在不同项目替换出正确路径；含空格的路径不需要用户自己加引号 |
 | **TF-P1-6** 内存治理 | 412 MB vs WT 213 MB（[competitive-analysis.md §9.3](competitive-analysis.md)） | ① 非当前工作区的终端控件延迟释放（现有 `ReleaseTerminal` 已按可见性释放，改为延迟 + LRU）；② `DOTNET_GCConserveMemory=5`；③ 软件渲染回退开关（低端机/远程桌面）；④ AtomUI 只引用实际用到的控件 | 合计 WorkingSet ≤280 MB；冷启动 ≤1400 ms；切换工作区不出现白屏或回放重放卡顿 |
 | **TF-P1-7** 健康检查 + 集成 | 目录失效只在启动会话时报错 | 侧栏对失效目录显示警告 + 「重新定位」；安装器写入文件夹右键「在此处打开 TermFold」，冷启动/复用已有窗口两种路径都要 | 删除被引用目录后 5 秒内出现警告；右键菜单在 Win10/11 均生效；卸载后注册表清理干净 |
@@ -209,8 +226,8 @@ worktree 隔离与完成向导 · 多来源会话历史解析 · Diff 回看 · 
 | **TF-P2-1** 平铺预设 | 赛道里只有 terry 完整实现（8 种），不是入场券，但让 BSP 树更好用 | 由 N 个叶节点生成 BSP 树：`grid(4) = vertical(h(a,b), h(c,d))`；预设只重排**当前工作区**；保留每个窗格的 session 绑定 |
 | **TF-P2-2** 命名布局模板 / 快照 | terry `session save/load` 是赛道唯一完整实现 | 复用 `ProjectLaunchPlan` + `SavedLayout`；模板**不含凭据**（环境变量值导出前提示）；区分"自动持久化"与"用户保存的模板" |
 | **TF-P2-3** 广播输入 | terry 唯一实现（`ctrl-alt-b`） | 默认关闭；开启时标题栏显示明显标识；只对当前工作区内窗格生效；Esc 退出广播 |
-| **TF-P2-4** 标题栏内嵌标签条 | 我们为省高度取消了第二排标签栏，但 WT 迁移用户的心智模型是标签栏 | 在 56px 标题栏中段（现 `ProjectTitle / WorkspaceTitleButton`，[MainWindow.axaml:9-14](../src/Workbench.Desktop/MainWindow.axaml#L9-L14)）放可横向滚动的紧凑标签条，**零额外高度** |
-| **TF-P2-5** 快捷键自定义 | 键位写死在 [MainWindow.axaml.cs:619-639](../src/Workbench.Desktop/MainWindow.axaml.cs#L619-L639) | 抽出 `KeyBindingTable`；冲突检测；恢复默认；导入/导出键位 |
+| **TF-P2-4** 标题栏内嵌标签条 | 我们为省高度取消了第二排标签栏，但 WT 迁移用户的心智模型是标签栏 | 在 56px 标题栏中段（现 `ProjectTitle / WorkspaceTitleButton`，[MainWindow.axaml:9-14](../src/TermFold.Desktop/MainWindow.axaml#L9-L14)）放可横向滚动的紧凑标签条，**零额外高度** |
+| **TF-P2-5** 快捷键自定义 | 键位写死在 [MainWindow.axaml.cs:619-639](../src/TermFold.Desktop/MainWindow.axaml.cs#L619-L639) | 抽出 `KeyBindingTable`；冲突检测；恢复默认；导入/导出键位 |
 | **TF-P2-6** WT 键位补齐 | 缺 `Ctrl+Shift+D`（复制标签）、`Alt+Shift+D`（复制窗格）、`Ctrl+Alt+1..9`（跳第 N 个工作区）、`Ctrl+Shift+1..9`（移动标签） | 依赖 TF-P2-5（先有键位表才谈 1:1）；补齐后对外可以说"1:1"，否则只能说"对齐" |
 
 ---
@@ -236,14 +253,14 @@ worktree 隔离与完成向导 · 多来源会话历史解析 · Diff 回看 · 
 |---|---|
 | 周一 | 回看本文件：更新状态列，挑出本周 1–2 条，写清"本周验收哪几行" |
 | 周三 | 中途检查：如果一条 P0 超过估算 2 倍，就地拆分或移出本周，**不硬扛** |
-| 周五 | ① 跑 `tests/Workbench.Smoke` + `scripts/verify-ui.ps1`；② 更新状态列；③ 有事实变化就同步 [competitive-deep-dive.md](competitive-deep-dive.md) |
+| 周五 | ① 跑 `tests/TermFold.Smoke` + `scripts/verify-ui.ps1`；② 更新状态列；③ 有事实变化就同步 [competitive-deep-dive.md](competitive-deep-dive.md) |
 
 ### 6.2 完成定义（DoD，缺一不算完成）
 
 1. **代码**：功能可用，且没有新增"UI 能填但没人消费"的字段（原则 2）。
 2. **验证**：冒烟测试或 UI 验收脚本里有对应用例；验收清单逐条勾掉。
 3. **文档**：本文件的验收清单打勾 + 状态改 `已完成`；涉及定位/对外口径的同步改 [README.md](../README.md)。
-4. **无回归**：`dotnet run --project tests/Workbench.Smoke/Workbench.Smoke.csproj` 通过；协议改动同步 `ProtocolVersion`。
+4. **无回归**：`dotnet run --project tests/TermFold.Smoke/TermFold.Smoke.csproj` 通过；协议改动同步 `ProtocolVersion`。
 
 ### 6.3 版本映射
 
@@ -280,3 +297,42 @@ remediation-plan.md            历史问题清单（P0–P3，部分已并入本
 | 日期 | 变更 |
 |---|---|
 | 2026-12-10 | 建立。从 [competitive-deep-dive.md §7](competitive-deep-dive.md) 迁入 17 项（P0×4、P1×7、P2×6），补齐产品原则、DoD、迭代节奏与版本映射 |
+| 2026-12-12 | 基于 `a74dbba`（0.1.0-preview.6）做代码审查，新增工程质量项 TF-Q-1 ~ TF-Q-12（§9）。另发现：P0-2 的 OSC 0/2 标题解析已在 Host 落地（`SessionInfo.OscTitle`），其余部分未动 |
+
+---
+
+## 9. 工程质量待办（2026-12-12 代码审查）
+
+> 审查基线：`a74dbba`。行号以该提交为准。这些项不改变产品范围，按「先修正确性、再修体验、最后清理」的顺序处理。
+
+### 9.1 正确性
+
+| ID | 问题与证据 | 建议 | 验收口径 |
+|---|---|---|---|
+| **TF-Q-1** | `HostedSession.StopAsync` 用 `_pump.WaitAsync(10s)` 等待读循环，超时会抛 `TimeoutException`（[HostedSession.cs:125](../src/TermFold.SessionHost/HostedSession.cs#L125)）。`shutdown` 在 `foreach` 里逐个 `await ReleaseAsync()`（[Program.cs:242](../src/TermFold.SessionHost/Program.cs#L242)）：只要一个会话的孙进程占住 PTY，循环就会中断，后面的会话不再释放，`_stopping` 也不会被取消。结果是 Host 不退出，客户端 `ShutdownAsync` 报错，安装更新前的"自动关闭后台"会卡住 | 超时只记日志，不抛出；`shutdown` 对每个会话单独 try/catch，最后无条件 `_stopping.Cancel()`；`delete`/`restart` 中的 `ReleaseAsync` 用同样的处理 | 构造一个让孙进程一直持有 PTY 的会话，`shutdown` 仍能在 15 秒内让 Host 退出，其它会话都被释放 |
+| **TF-Q-5** | `RefreshAsync` 的 `changed` 判断没有比较 `OscTitle`（[MainWindow.axaml.cs:184-186](../src/TermFold.Desktop/MainWindow.axaml.cs#L184-L186)），而标题栏会显示它（[:353](../src/TermFold.Desktop/MainWindow.axaml.cs#L353)）。shell 改了标题，要等名称、状态等其它字段变化后才刷新 | 把 `OscTitle` 加入比较 | 在 pwsh 里执行 `$Host.UI.RawUI.WindowTitle='x'`，下一次刷新（≤3 秒，P0-1 之后 ≤200 ms）标题就更新 |
+| **TF-Q-6** | `_pendingExitedPanes` 有 Add、Remove、Clear，但没有任何地方读取（[MainWindow.axaml.cs:39,180,183,376,718](../src/TermFold.Desktop/MainWindow.axaml.cs#L39)）。删除失败时刚 Add 进去，第 183 行就把它清空了，所以注释里说的"删除失败稍后重试"没有发生 | 二选一：实现重试（下次刷新时对集合里的 id 再调用 `DeleteAsync`），或者删掉这个字段和相关注释 | 让 `DeleteAsync` 失败一次，下次刷新会重试并成功；如果选择删除，代码里不再有这个字段 |
+| **TF-Q-7** | `ToolProfile.ResumeArguments` 没有任何代码使用。设置页仍写着"预留模板……重启仍使用原启动参数"（[MainWindow.Settings.cs:149](../src/TermFold.Desktop/MainWindow.Settings.cs#L149)），违反原则 2。路线图原计划在 preview.2 先止血，但到 preview.6 仍未处理 | 按 TF-P0-3 接线；如果近期排不上，先把输入框从设置页隐藏 | 同 TF-P0-3 |
+
+### 9.2 响应性与协议
+
+| ID | 问题与证据 | 建议 | 验收口径 |
+|---|---|---|---|
+| **TF-Q-2** | `PipePtyConnection.Resize`、`Kill`、`InputStream.Write`、`ChannelReadStream.Read` 都是同步等待异步调用（`.GetAwaiter().GetResult()`，[PipePtyConnection.cs:190,197,219,251](../src/TermFold.Sessions/PipePtyConnection.cs#L190)）。终端控件在 UI 线程里调用 Resize，Host 一旦变慢或正在重连，UI 线程最多会被卡住 `RequestTimeout`（20 秒） | Resize 改成合并后发送、不等待返回（只保留最后一次尺寸，异步发出）；Kill 由调用方改用 `KillAsync`；确认终端控件只调用异步的 Write/Read 重载 | Host 进程挂起（例如用调试器暂停）时，拖动窗口大小不会让 UI 失去响应 |
+| **TF-Q-3** | 每个输入块都要等 Host 返回 `ok` 后才发下一块（`InputStream._gate` 加 `RequestAsync` 往返，[PipePtyConnection.cs:221-233](../src/TermFold.Sessions/PipePtyConnection.cs#L221-L233)）。快速输入或粘贴时，延迟等于"块数 × 往返时间" | 协议 v2 中让 `input` 只在出错时回复，客户端连续发送多块，由 Host 侧的 `_inputGate` 保证顺序 | 粘贴 100 KB 文本的耗时下降到现在的一半以下；连续输入时顺序不乱 |
+| **TF-Q-4** | 客户端靠错误消息原文判断错误类型：`"Session already has an attached client"`（[SessionClient.cs:135](../src/TermFold.Sessions/SessionClient.cs#L135)）、`"Session has exited"`（[PipePtyConnection.cs:191](../src/TermFold.Sessions/PipePtyConnection.cs#L191)）。只要 Host 改一下措辞或做本地化，重试和容错逻辑就会悄悄失效 | 协议 v2 的 `Message` 加一个 `Code` 字段（`already-attached`、`exited`、`restarting`、`not-found` 等），客户端按 `Code` 判断 | 修改 Host 错误文案后，冒烟测试仍然通过 |
+
+### 9.3 发布与安全
+
+| ID | 问题与证据 | 建议 | 验收口径 |
+|---|---|---|---|
+| **TF-Q-8** | 更新包的完整性只靠 SHA256，而 SHA256 来自同一个 GitHub Release 里的通道清单（[UpdateService.cs:86,183](../src/TermFold.Desktop/UpdateService.cs#L183)）：拿到仓库发布权限就能同时替换安装包和哈希。CI 与打包脚本中也没有任何代码签名步骤，SmartScreen 会拦截未签名的安装包 | 第一步：给通道清单加离线签名（minisign/Ed25519），公钥编进程序，客户端先验签再信任清单里的哈希。第二步：Windows 安装包和 exe 做 Authenticode 签名，macOS 做公证 | 篡改清单中的哈希后，客户端拒绝更新；签名后的安装包在 SmartScreen 中显示发布者 |
+
+### 9.4 仓库与文档卫生
+
+| ID | 问题与证据 | 建议 | 验收口径 |
+|---|---|---|---|
+| **TF-Q-9** | `MainWindow.Verification.cs` 有 855 行，属于 `VerifyMode` 下的 UI 验收逻辑，但被编译进正式发布的 `TermFold.Desktop` | 用 `#if TERMFOLD_VERIFY` 包起来，或者把它挪到验收专用的构建配置里；`verify-ui.ps1` 使用对应的构建配置 | Release 产物中找不到验收相关的类型；CI 中的 UI 验收仍然通过 |
+| **TF-Q-10** | `.research-git/`（4.9 MB，108 个文件）、`.radar/`、`.research-readme/` 都在 Git 里（`16235ab`），但 `a0eea1f` 的提交说明写的是"研究原始材料进忽略清单"，`.gitignore` 中也确实没有这几个目录。说明与实际不符，而且每次克隆都要下载这些文件 | 明确一种做法：要么移到单独的仓库或 Release 附件，再加入 `.gitignore` 并 `git rm --cached`；要么保留，但修正文档里的说法 | 新克隆的仓库不包含这些原始材料，或者文档和实际一致 |
+| **TF-Q-11** | 本文第 2–4 节的所有代码链接都指向 `src/Workbench.*`，`d560a84` 改名后这些链接已全部失效；§6.3 的版本映射和 [roadmap.md](roadmap.md) 仍写着"当前源码 preview.2"，而 `version.json` 已经是 `0.1.0-preview.6`，P0 的目标版本 preview.3 早已过去 | 批量把路径替换为 `TermFold.*` 并重新核对行号；按实际节奏把 P0/P1 的目标版本顺延；在 roadmap 中补上 preview.3~6 的实际内容（例如自更新） | 文档中的链接都能打开；roadmap 中的当前版本与 `version.json` 一致 |
+| **TF-Q-12** | 零散问题：① 两处语句被合并到同一行（[SessionHost/Program.cs:29](../src/TermFold.SessionHost/Program.cs#L29)、[HostedSession.cs:169](../src/TermFold.SessionHost/HostedSession.cs#L169)），容易误读；② `_pty.Dispose()` 在读循环的 finally 和 `ReleaseAsync` 中各调用一次；③ `LoadState` 每处理一条记录都重新调用一次 `GetEnvironmentVariables()`（[Program.cs:87](../src/TermFold.SessionHost/Program.cs#L87)）；④ `delete` 中对 `_restarting` 的检查实际上不会成立，因为 `restart` 全程持有 `_management` 锁 | 一次性清理 | `dotnet build` 无新增警告，冒烟测试通过 |

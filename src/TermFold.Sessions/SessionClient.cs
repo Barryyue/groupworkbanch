@@ -17,7 +17,7 @@ public sealed record SessionClientOptions
     public TimeSpan RequestTimeout { get; init; } = TimeSpan.FromSeconds(20);
 }
 
-public sealed class SessionException(string message) : IOException(message);
+public sealed class SessionException(string message, string? code = null) : IOException(message) { public string? Code { get; } = code; }
 
 /// <summary>Management calls use independent short pipes; AttachAsync creates an independently owned streaming connection.</summary>
 public sealed class SessionClient : IDisposable
@@ -72,14 +72,14 @@ public sealed class SessionClient : IDisposable
         finally { _startup.Release(); }
     }
 
-    private async Task<bool> ProbeAsync(CancellationToken cancellationToken)
+    public async Task<bool> ProbeAsync(CancellationToken cancellationToken = default)
     {
         try
         {
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
             timeout.CancelAfter(TimeSpan.FromMilliseconds(250));
             var info = await RequestAsync<HostInfo>("ping", null, timeout.Token).ConfigureAwait(false);
-            if (info.ProtocolVersion != Wire.ProtocolVersion) throw new SessionException($"Unsupported host protocol {info.ProtocolVersion}");
+            if (info.ProtocolVersion != Wire.ProtocolVersion) throw new SessionException($"Unsupported host protocol {info.ProtocolVersion}; expected {Wire.ProtocolVersion}");
             HostProcessId = info.ProcessId;
             return true;
         }
@@ -89,6 +89,19 @@ public sealed class SessionClient : IDisposable
     }
 
     public Task<HostInfo> GetHostInfoAsync(CancellationToken cancellationToken = default) => RequestAsync<HostInfo>("ping", null, cancellationToken);
+
+    /// <summary>Shuts down an older-protocol host without failing the protocol-version check.</summary>
+    public async Task ShutdownIncompatibleHostAsync(CancellationToken cancellationToken = default)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        var info = await RequestAsync<HostInfo>("ping", null, cancellationToken).ConfigureAwait(false);
+        using var process = Process.GetProcessById(info.ProcessId);
+        await RequestAsync<bool>("shutdown", null, cancellationToken).ConfigureAwait(false);
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        timeout.CancelAfter(_options.RequestTimeout);
+        await process.WaitForExitAsync(timeout.Token).ConfigureAwait(false);
+        HostProcessId = null;
+    }
 
     /// <summary>Does not start a host. Saves history, stops PTYs and waits for the existing process to exit.</summary>
     public async Task ShutdownAsync(CancellationToken cancellationToken = default)
@@ -122,8 +135,9 @@ public sealed class SessionClient : IDisposable
         }
     }
     public Task<SessionInfo> StopAsync(string id, CancellationToken cancellationToken = default) => RequestAsync<SessionInfo>("stop", new SessionId(id), cancellationToken);
-    public Task<SessionInfo> RestartAsync(string id, CancellationToken cancellationToken = default) => RequestAsync<SessionInfo>("restart", new SessionId(id), cancellationToken);
-    public Task<SessionInfo> RenameAsync(string id, string name, CancellationToken cancellationToken = default) => RequestAsync<SessionInfo>("rename", new RenameRequest(id, name), cancellationToken);
+    public Task<SessionInfo> RestartAsync(string id, string? mode = null, CancellationToken cancellationToken = default) => RequestAsync<SessionInfo>("restart", new RestartRequest(id, mode), cancellationToken);
+    public Task<SessionInfo> RenameAsync(string id, string name, string? titleSource = null, CancellationToken cancellationToken = default) => RequestAsync<SessionInfo>("rename", new RenameRequest(id, name, titleSource), cancellationToken);
+    public Task<SessionInfo> SetStateAsync(string id, string agentState, string? stateSource = "hook", DateTimeOffset? attentionAt = null, CancellationToken cancellationToken = default) => RequestAsync<SessionInfo>("set-state", new SetStateRequest(id, agentState, stateSource, attentionAt), cancellationToken);
     public Task<bool> DeleteAsync(string id, CancellationToken cancellationToken = default) => RequestAsync<bool>("delete", new SessionId(id), cancellationToken);
 
     public async Task<IPtyConnection> AttachAsync(string sessionId, CancellationToken cancellationToken = default)
@@ -132,7 +146,7 @@ public sealed class SessionClient : IDisposable
         for (var attempt = 0; ; attempt++)
         {
             try { return await AttachCoreAsync(sessionId, cancellationToken).ConfigureAwait(false); }
-            catch (SessionException ex) when (attempt < 20 && ex.Message == "Session already has an attached client")
+            catch (SessionException ex) when (attempt < 20 && (ex.Code == ErrorCodes.AlreadyAttached || ex.Message == "Session already has an attached client"))
             { await Task.Delay(25, cancellationToken).ConfigureAwait(false); }
         }
     }
@@ -161,6 +175,26 @@ public sealed class SessionClient : IDisposable
             return new AttachmentTransport(pipe, reader, writer, reply.Get<AttachResult>());
         }
         catch { pipe.Dispose(); throw; }
+    }
+
+    public async Task SubscribeEventsAsync(Func<SessionEvent, Task> onEvent, CancellationToken cancellationToken = default)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        using var pipe = NewPipe();
+        using var connectTimeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        connectTimeout.CancelAfter(_options.RequestTimeout);
+        await pipe.ConnectAsync(connectTimeout.Token).ConfigureAwait(false);
+        using var reader = Wire.Reader(pipe);
+        using var writer = Wire.Writer(pipe);
+        var id = Guid.NewGuid().ToString("N");
+        await Wire.WriteAsync(writer, Message.Create(id, "subscribe-events"), connectTimeout.Token).ConfigureAwait(false);
+        var reply = await Wire.ReadAsync(reader, connectTimeout.Token).ConfigureAwait(false) ?? throw new EndOfStreamException("Host disconnected during subscribe-events");
+        CheckReply(reply, id);
+        while (await Wire.ReadAsync(reader, cancellationToken).ConfigureAwait(false) is { } msg)
+        {
+            if (msg.Action != "event") throw new InvalidDataException($"Unexpected event action '{msg.Action}'");
+            await onEvent(msg.Get<SessionEvent>()).ConfigureAwait(false);
+        }
     }
 
     private NamedPipeClientStream NewPipe() => new(".", _pipeName, PipeDirection.InOut, PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
@@ -198,7 +232,7 @@ public sealed class SessionClient : IDisposable
     internal static void CheckReply(Message reply, string id)
     {
         if (reply.Id != id) throw new InvalidDataException("Response id does not match request");
-        if (reply.Action == "error") throw new SessionException(reply.Error ?? "Host request failed");
+        if (reply.Action == "error") throw new SessionException(reply.Error ?? "Host request failed", reply.Code);
         if (reply.Action != "ok") throw new InvalidDataException($"Unexpected response '{reply.Action}'");
     }
 

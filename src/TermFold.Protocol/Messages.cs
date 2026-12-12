@@ -12,6 +12,7 @@ public sealed record LaunchSpec
     public string? ProjectId { get; init; }
     public string Executable { get; init; } = OperatingSystem.IsWindows() ? "powershell.exe" : "/bin/sh";
     public IReadOnlyList<string> Arguments { get; init; } = [];
+    public IReadOnlyList<string> ResumeArguments { get; init; } = [];
     public string WorkingDirectory { get; init; } = System.Environment.GetFolderPath(System.Environment.SpecialFolder.UserProfile);
     /// <summary>Overrides inherited environment. Empty values remove inherited variables (Porta.Pty semantics).</summary>
     public IReadOnlyDictionary<string, string> Environment { get; init; } = new Dictionary<string, string>();
@@ -34,6 +35,11 @@ public sealed record SessionInfo
     public bool RestoredFromState { get; init; }
     /// <summary>Title reported by the shell through OSC 0/2, when it emits one.</summary>
     public string? OscTitle { get; init; }
+    public string TitleSource { get; init; } = "osc";
+    public string AgentState { get; init; } = "unknown";
+    public DateTimeOffset? AttentionAt { get; init; }
+    public string? StateSource { get; init; }
+    public int? LastCommandExitCode { get; init; }
     public int Columns { get; init; }
     public int Rows { get; init; }
     public DateTimeOffset CreatedAt { get; init; }
@@ -42,12 +48,28 @@ public sealed record SessionInfo
 
 public sealed record HostInfo(int ProcessId, int ProtocolVersion, string? ProgramVersion = null);
 public sealed record SessionId(string Id);
-public sealed record RenameRequest(string Id, string Name);
+public sealed record RestartRequest(string Id, string? Mode = null);
+public sealed record RenameRequest(string Id, string Name, string? TitleSource = null);
+public sealed record SetStateRequest(string Id, string AgentState, string? StateSource = "hook", DateTimeOffset? AttentionAt = null);
 public sealed record ResizeRequest(int Columns, int Rows);
 public sealed record InputRequest(byte[] Data);
 public sealed record OutputFrame(long Offset, byte[] Data);
 public sealed record ExitFrame(int ExitCode, int ExitSignal);
 public sealed record AttachResult(SessionInfo Session, long ReplayStart, long ReplayEnd);
+public sealed record SessionEvent(string Kind, IReadOnlyList<SessionInfo>? Sessions = null, SessionInfo? Session = null, string? SessionId = null);
+
+public static class ErrorCodes
+{
+    public const string AlreadyAttached = "already-attached";
+    public const string Exited = "exited";
+    public const string Restarting = "restarting";
+    public const string NotFound = "not-found";
+    public const string AlreadyExists = "already-exists";
+    public const string InvalidDirectory = "invalid-directory";
+    public const string SpawnFailed = "spawn-failed";
+    public const string InvalidArgument = "invalid-argument";
+    public const string HostStopping = "host-stopping";
+}
 
 /// <summary>One UTF-8 JSON object per line. Bytes use JSON's base64 representation, never text decoding.</summary>
 public sealed record Message
@@ -56,8 +78,9 @@ public sealed record Message
     public required string Action { get; init; }
     public JsonElement Payload { get; init; }
     public string? Error { get; init; }
-    public static Message Create(string? id, string action, object? payload = null, string? error = null) =>
-        new() { Id = id, Action = action, Payload = Wire.SerializePayload(payload), Error = error };
+    public string? Code { get; init; }
+    public static Message Create(string? id, string action, object? payload = null, string? error = null, string? code = null) =>
+        new() { Id = id, Action = action, Payload = Wire.SerializePayload(payload), Error = error, Code = code };
     public T Get<T>()
     {
         if (typeof(T) == typeof(SessionInfo[]))
@@ -71,7 +94,7 @@ public sealed record Message
 
 public static class Wire
 {
-    public const int ProtocolVersion = 1;
+    public const int ProtocolVersion = 2;
     public const int MaxLineCharacters = 2 * 1024 * 1024;
     public static JsonSerializerOptions Json { get; } = new(JsonSerializerDefaults.Web);
     internal static JsonElement SerializePayload(object? payload) => payload switch
@@ -82,12 +105,15 @@ public static class Wire
         SessionInfo[] x => JsonSerializer.SerializeToElement(x.ToList(), ProtocolJsonContext.TypeInfo<List<SessionInfo>>()),
         HostInfo x => JsonSerializer.SerializeToElement(x, ProtocolJsonContext.TypeInfo<HostInfo>()),
         SessionId x => JsonSerializer.SerializeToElement(x, ProtocolJsonContext.TypeInfo<SessionId>()),
+        RestartRequest x => JsonSerializer.SerializeToElement(x, ProtocolJsonContext.TypeInfo<RestartRequest>()),
         RenameRequest x => JsonSerializer.SerializeToElement(x, ProtocolJsonContext.TypeInfo<RenameRequest>()),
+        SetStateRequest x => JsonSerializer.SerializeToElement(x, ProtocolJsonContext.TypeInfo<SetStateRequest>()),
         ResizeRequest x => JsonSerializer.SerializeToElement(x, ProtocolJsonContext.TypeInfo<ResizeRequest>()),
         InputRequest x => JsonSerializer.SerializeToElement(x, ProtocolJsonContext.TypeInfo<InputRequest>()),
         OutputFrame x => JsonSerializer.SerializeToElement(x, ProtocolJsonContext.TypeInfo<OutputFrame>()),
         ExitFrame x => JsonSerializer.SerializeToElement(x, ProtocolJsonContext.TypeInfo<ExitFrame>()),
         AttachResult x => JsonSerializer.SerializeToElement(x, ProtocolJsonContext.TypeInfo<AttachResult>()),
+        SessionEvent x => JsonSerializer.SerializeToElement(x, ProtocolJsonContext.TypeInfo<SessionEvent>()),
         string x => JsonSerializer.SerializeToElement(x, ProtocolJsonContext.TypeInfo<string>()),
         int x => JsonSerializer.SerializeToElement(x, ProtocolJsonContext.TypeInfo<int>()),
         bool x => JsonSerializer.SerializeToElement(x, ProtocolJsonContext.TypeInfo<bool>()),

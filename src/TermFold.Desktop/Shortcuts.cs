@@ -4,8 +4,9 @@ using TermFold.Data;
 namespace TermFold.Desktop;
 
 /// <summary>One rebindable command with its default gesture.</summary>
-internal sealed record ShortcutCommand(string Id, string Label, Key Key, KeyModifiers Modifiers)
+internal sealed record ShortcutCommand(string Id, string DefaultLabel, Key Key, KeyModifiers Modifiers)
 {
+    public string Label => Localization.Strings.T("Shortcut." + Id);
     public string DefaultGesture => ShortcutMap.Format(Key, Modifiers);
 }
 
@@ -35,6 +36,8 @@ internal static class ShortcutMap
         new("workspace.rename", "重命名当前工作区", Key.F2, KeyModifiers.Shift),
         new("session.close", "关闭当前终端", Key.W, KeyModifiers.Control | KeyModifiers.Shift),
         new("pane.duplicate", "复制当前终端（同目录同程序）", Key.D, KeyModifiers.Control | KeyModifiers.Shift),
+        new("session.reopen", "重开最近关闭的终端", Key.T, KeyModifiers.Control | KeyModifiers.Shift | KeyModifiers.Alt),
+        new("pane.broadcast", "切换广播输入", Key.I, KeyModifiers.Control | KeyModifiers.Alt),
         new("pane.focus-previous", "回到上一个用过的窗格", Key.Left, KeyModifiers.Control | KeyModifiers.Alt),
         new("terminal.scroll-top", "滚动到最早历史", Key.Home, KeyModifiers.Control | KeyModifiers.Shift),
         new("terminal.scroll-bottom", "滚动到最新历史", Key.End, KeyModifiers.Control | KeyModifiers.Shift),

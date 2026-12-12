@@ -27,6 +27,7 @@ public sealed class ToolProfile
 
 public sealed class AppSettings
 {
+    public string Language { get; set; } = "zh-CN";
     public string Theme { get; set; } = "dark";
     public string ColorTheme { get; set; } = "termfold";
     public string DefaultShell { get; set; } = OperatingSystem.IsWindows() ? "powershell" : "bash";
@@ -65,6 +66,27 @@ public sealed class AppSettings
     public bool LogEnabled { get; set; }
     public Dictionary<string, string> GlobalEnvironment { get; set; } = new();
     public string GlobalProxy { get; set; } = "";
+    public List<CommandTemplate> CommandTemplates { get; set; } = new();
+    public List<LayoutTemplate> LayoutTemplates { get; set; } = new();
+}
+
+public sealed class LayoutTemplate
+{
+    public string Id { get; set; } = Guid.NewGuid().ToString("N");
+    public string Name { get; set; } = "";
+    public string Preset { get; set; } = "grid";
+    public int PaneCount { get; set; } = 2;
+}
+
+public sealed class CommandTemplate
+{
+    public string Id { get; set; } = Guid.NewGuid().ToString("N");
+    public string Name { get; set; } = "";
+    public string Command { get; set; } = "";
+    /// <summary>global, project, or session.</summary>
+    public string Scope { get; set; } = "global";
+    public string? ScopeId { get; set; }
+    public bool AutoExecute { get; set; } = true;
 }
 
 public sealed class PaneNode

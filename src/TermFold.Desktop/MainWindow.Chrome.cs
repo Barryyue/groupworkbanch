@@ -1,3 +1,4 @@
+using AtomUI.Icons.AntDesign;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Input;
@@ -32,7 +33,11 @@ public sealed partial class MainWindow
             : new ColumnDefinitions($"{ClampedSidebarWidth.ToString(System.Globalization.CultureInfo.InvariantCulture)},6,*,Auto");
         if (this.FindControl<Border>("SidebarPane") is { } sidebar) sidebar.IsVisible = !collapsed;
         if (this.FindControl<Grid>("SidebarSplitter") is { } splitter) splitter.IsVisible = !collapsed;
-        if (this.FindControl<Button>("SidebarToggleButton") is { } toggle) ToolTip.SetTip(toggle, collapsed ? "展开左侧面板 · Ctrl+B" : "收起左侧面板 · Ctrl+B");
+        if (this.FindControl<Button>("SidebarToggleButton") is { } toggle)
+        {
+            ToolTip.SetTip(toggle, Localization.Strings.T(collapsed ? "Sidebar.ToggleExpandTip" : "Sidebar.ToggleCollapseTip"));
+            toggle.Icon = ThemeTokens.Icon(collapsed ? AntDesignIconKind.MenuUnfoldOutlined : AntDesignIconKind.MenuFoldOutlined);
+        }
     }
 
     internal void UseSidebarWidth(double width, bool persist = true)
@@ -74,10 +79,7 @@ public sealed partial class MainWindow
 
     internal void ToggleProjectFilter()
     {
-        // The field lives inside the search row; its own IsVisible stays true while that row is hidden,
-        // so the toggle must look at the row or the click would "close" an already hidden search.
-        var searchVisible = this.FindControl<Grid>("SidebarSearch") is { IsVisible: true };
-        ShowProjectFilter(!searchVisible);
+        ShowProjectFilter(this.FindControl<TextBox>("ProjectFilter") is not { IsVisible: true });
     }
 
     private void CloseFilterClick(object? sender, RoutedEventArgs e) => ShowProjectFilter(false);
@@ -88,8 +90,12 @@ public sealed partial class MainWindow
         if (this.FindControl<TextBox>("ProjectFilter") is not { } filter) return;
         if (_settings.SidebarCollapsed && show) { _settings.SidebarCollapsed = false; ApplySidebarState(); }
         if (this.FindControl<Grid>("SidebarHeader") is { } header) header.IsVisible = !show;
-        if (this.FindControl<Grid>("SidebarSearch") is { } search) search.IsVisible = show;
-        if (show) { filter.Focus(); filter.SelectAll(); }
+        filter.IsVisible = show;
+        if (show)
+        {
+            // The field was hidden until now; focus it once layout has run, or the request can be dropped.
+            Avalonia.Threading.Dispatcher.UIThread.Post(() => { filter.Focus(); filter.SelectAll(); }, Avalonia.Threading.DispatcherPriority.Loaded);
+        }
         else if (!string.IsNullOrEmpty(filter.Text)) { filter.Text = ""; }
         else RenderNavigation();
     }

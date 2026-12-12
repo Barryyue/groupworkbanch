@@ -51,3 +51,4 @@
 | 日期 | 阶段 | 记录 |
 |---|---|---|
 | 2026-12-12 | — | 方案确定，开始阶段 1 |
+| 2026-12-12 | 阶段 1–4 | 主题包（5 套 `Themes/*.theme.xml`）、对话框（`FormDialog` / `UpdateWindowBase`）、主窗口（`atom:Window` + add-on + `Alert` / `Empty` / `MenuItem` / `ToolTip`）迁移完成，移除 `Avalonia.Themes.Fluent` 与 `AppThemeCatalog`。Release 构建 0 警告；数据验证（91 项）、会话冒煙测试、UI 验收（59 项）及 `win-x64` 自包含发布均已通过（NativeAOT 需 .NET SDK 10.0.403+，本机为 10.0.402） |

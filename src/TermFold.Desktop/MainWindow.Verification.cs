@@ -1,5 +1,10 @@
+#if TERMFOLD_VERIFY
 using System.Diagnostics;
 using System.Text.Json;
+using AtomUI;
+using AtomUI.Desktop.Controls;
+using AtomUI.Theme;
+using AtomUI.Theme.Resources;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Input;
@@ -7,8 +12,6 @@ using Avalonia.Media;
 using Avalonia.Media.Imaging;
 using Avalonia.LogicalTree;
 using Avalonia.VisualTree;
-using AtomUI;
-using AtomUI.Theme;
 using TermFold.Data;
 using TermFold.Protocol;
 
@@ -35,23 +38,24 @@ public sealed partial class MainWindow
             _settings.DefaultShell = "powershell"; _store.SaveSettings(_settings);
             await _client.EnsureHostAsync();
             var settingsDialog = CreateSettingsDialog();
-            if (settingsDialog.WindowDecorations != WindowDecorations.None) throw new Exception("Dialog has native decorations.");
-            if (settingsDialog.Content is not Border shell || shell.BorderThickness.Left < 1 || shell.CornerRadius.TopLeft <= 0
-                || !shell.Classes.Contains("dialog-shell"))
-                throw new Exception("Dialog has no visible bordered shell.");
-            if (settingsDialog.TransparencyLevelHint?.Contains(WindowTransparencyLevel.Transparent) != true
-                || settingsDialog.Background is not Avalonia.Media.ISolidColorBrush dialogBackground || dialogBackground.Color.A != 0)
-                throw new Exception("Dialog window is opaque, so its border and shadow would be clipped.");
-            if (!settingsDialog.GetLogicalDescendants().OfType<Avalonia.Controls.Button>()
-                .Any(button => button.Classes.Contains("title-icon") && button.Content is Avalonia.Controls.Shapes.Path))
-                throw new Exception("Dialog close button is not a vector icon control.");
+            if (settingsDialog.IsMinimizeCaptionButtonVisible || settingsDialog.IsMaximizeCaptionButtonVisible || !settingsDialog.IsCloseCaptionButtonVisible)
+                throw new Exception("Form dialogs must show only the AtomUI close caption.");
+            var dialogFields = settingsDialog.Fields.Items.OfType<FormItem>().Select(item => item.Content).OfType<Control>().ToArray();
+            var dialogInputs = dialogFields.OfType<TextBox>().ToArray();
+            if (!dialogInputs.Any(input => input is AtomUI.Desktop.Controls.LineEdit)
+                || !dialogInputs.Any(input => input is AtomUI.Desktop.Controls.TextArea)
+                || dialogInputs.Any(input => input.GetType() == typeof(TextBox)))
+                throw new Exception($"Dialog text fields must be AtomUI LineEdit / TextArea: {string.Join(", ", dialogInputs.Select(input => input.GetType().Name))}.");
+            if (!dialogFields.OfType<AtomUI.Desktop.Controls.Select>().Any()
+                || dialogFields.Any(field => field.GetType() == typeof(Avalonia.Controls.ComboBox) || field.GetType() == typeof(Avalonia.Controls.CheckBox)))
+                throw new Exception("Dialog choices must be AtomUI Select.");
+            if (settingsDialog.Fields.FormLayout != AtomUI.Controls.FormLayout.Vertical)
+                throw new Exception("Dialog fields are not laid out by an AtomUI vertical Form.");
             var dialogResult = settingsDialog.ShowDialog<bool>(this);
             settingsDialog.RaiseEvent(new KeyEventArgs { RoutedEvent = KeyDownEvent, Key = Key.Escape });
             await UntilAsync(() => Task.FromResult(dialogResult.IsCompleted));
             if (await dialogResult) throw new Exception("Escape did not cancel and close dialog.");
-            if (settingsDialog.GetLogicalDescendants().OfType<AtomUI.Desktop.Controls.Button>().Any())
-                throw new Exception("Settings dialog still mixes AtomUI buttons with the flat button style.");
-            var actionBar = settingsDialog.GetLogicalDescendants().OfType<Border>().FirstOrDefault(border => border.Name == "DialogActionBar")
+            var actionBar = settingsDialog.GetLogicalDescendants().OfType<Control>().FirstOrDefault(control => control.Name == "DialogActionBar")
                 ?? throw new Exception("Settings dialog has no pinned action bar.");
             if (!actionBar.IsVisible || Grid.GetRow(actionBar) != 1)
                 throw new Exception("Settings dialog action bar is not pinned outside the scroll area.");
@@ -70,27 +74,25 @@ public sealed partial class MainWindow
                 throw new Exception("Saving the settings dialog reset fields it does not edit (shortcuts).");
             _settings.Shortcuts = shortcutBefore; RefreshShortcuts();
             checks.Add("Settings save preserves shortcuts and other unedited fields");
-            checks.Add("Settings dialog has no native decorations and Escape closes it");
-            var windowControls = C<StackPanel>("WindowControls").Children.OfType<Avalonia.Controls.Button>().ToArray();
-            var glyphs = windowControls.Select(button => button.GetVisualDescendants().OfType<Avalonia.Controls.Shapes.Path>().FirstOrDefault()).ToArray();
-            if (windowControls.Length != 3 || glyphs.Any(glyph => glyph?.Data is null || glyph.StrokeThickness <= 0 || glyph.Stroke is null))
-                throw new Exception("Window controls are not stroked vector icons.");
-            var minimizeBounds = glyphs[0]!.Data!.Bounds; var closeBounds = glyphs[2]!.Data!.Bounds;
-            if (minimizeBounds.Height != 0 || minimizeBounds.Width < 8 || closeBounds.Width <= 0 || Math.Abs(closeBounds.Width - closeBounds.Height) > 0.01)
-                throw new Exception("Minimize and close glyphs do not match the expected line shapes.");
-            if (glyphs.Any(glyph => glyph!.Stretch != Avalonia.Media.Stretch.None))
-                throw new Exception("Window control glyphs must be drawn 1:1 so the zero-height minimize line cannot collapse under stretch.");
-            var maximizeIcon = this.FindControl<Avalonia.Controls.Shapes.Path>("MaximizeWindowIcon")
-                ?? throw new Exception("Maximize icon is missing.");
-            var normalGlyph = Geometry.Parse(MaximizeGlyph(false));
-            var restoredGlyph = Geometry.Parse(MaximizeGlyph(true));
-            if (MaximizeGlyph(false) == MaximizeGlyph(true) || maximizeIcon.Data is not { } currentGlyph
-                || WindowState != WindowState.Normal || currentGlyph.Bounds != normalGlyph.Bounds
-                || restoredGlyph.FillContains(new Point(2.5, 2.5)) || !normalGlyph.FillContains(new Point(2.5, 2.5)))
-                throw new Exception("Window control glyphs do not switch between maximize and restore states.");
-            checks.Add("Window minimize, maximize and close controls render as theme-aware vector icons");
+            checks.Add("Settings dialog is an AtomUI form window and Escape closes it");
+            // Without FluentTheme a stock Avalonia control has no template and renders nothing. Every templated
+            // control in the window must therefore have received one from AtomUI or from the app's own themes.
+            var untemplated = this.GetVisualDescendants().OfType<Avalonia.Controls.Primitives.TemplatedControl>()
+                // AtomUI's own types are themed by AtomUI or draw themselves (icons); the risk is a stock Avalonia or
+                // third-party control that only FluentTheme used to template.
+                .Where(control => control.Template is null && control.GetType().Namespace?.StartsWith("AtomUI", StringComparison.Ordinal) != true)
+                .Select(control => control.GetType().FullName).Distinct().ToArray();
+            if (untemplated.Length > 0)
+                throw new Exception($"Controls without a theme template: {string.Join(", ", untemplated)}.");
+            checks.Add("Every templated control has an AtomUI or app theme; no FluentTheme fallback is needed");
+            if (RightAddOn is not Panel titleActions || titleActions.Children.OfType<WindowTitleBarButton>().Count() != 3
+                || titleActions.Children.OfType<WindowTitleBarButton>().Any(button => button.Icon is null))
+                throw new Exception("The command, theme and settings actions are not AtomUI title bar buttons.");
+            if (this.FindControl<Control>("WindowControls") is not null)
+                throw new Exception("Hand-drawn caption buttons are still present; atom:Window owns them.");
+            checks.Add("Title bar actions are AtomUI WindowTitleBarButtons and AtomUI owns the caption buttons");
             int SidebarWorkspaceRows() => C<StackPanel>("ProjectList").GetVisualDescendants().OfType<Avalonia.Controls.Button>()
-                .Count(button => button.Content is Grid row && row.Children.OfType<TextBlock>().Any(text => (text.Text ?? "").StartsWith("▣", StringComparison.Ordinal)));
+                .Count(button => button.Content is Grid);
             bool SidebarTerminalsShown() => C<StackPanel>("ProjectList").GetVisualDescendants().OfType<Avalonia.Controls.Button>()
                 .Any(button => button.Content is TextBlock);
             var a = await _client.CreateAsync(new LaunchSpec { Name = "PowerShell · UI 验证",ProjectId = project.Id,Executable = "pwsh.exe",Arguments = new[]{"-NoLogo"},WorkingDirectory = project.Directory });
@@ -107,7 +109,7 @@ public sealed partial class MainWindow
             RenderNavigation();
             await RefreshGitStatusAsync(force: true);
             var gitLabel = C<TextBlock>("GitStatusLabel");
-            if (gitLabel.Text is not { } resolvedGitLabel || resolvedGitLabel == "⑂ 正在读取 Git…" || !resolvedGitLabel.StartsWith("⑂ ", StringComparison.Ordinal))
+            if (gitLabel.Text is not { } resolvedGitLabel || string.IsNullOrWhiteSpace(resolvedGitLabel) || resolvedGitLabel is "正在读取 Git…" or "选择项目")
                 throw new Exception("The bottom status bar did not resolve Git state for the selected project.");
             checks.Add("Bottom status bar resolves active terminal Git state");
             if (C<TextBlock>("StatusText").TextTrimming != TextTrimming.CharacterEllipsis)
@@ -143,31 +145,21 @@ public sealed partial class MainWindow
             if (C<Grid>("BodyGrid").ColumnDefinitions[0].Width.Value != 480)
                 throw new Exception("Sidebar width did not clamp to the supported maximum.");
             UseSidebarWidth(248);
-            var headerIcons = C<Grid>("SidebarHeader").GetVisualDescendants().OfType<Avalonia.Controls.Button>().ToArray();
-            if (headerIcons.Length != 2 || headerIcons.Any(button => (ToolTip.GetTip(button)?.ToString() ?? "").Contains("资源管理器")))
-                throw new Exception("Sidebar header should only keep the search and add-folder icons.");
-            var headerGlyphs = headerIcons.Select(button => button.GetVisualDescendants().OfType<Avalonia.Controls.Shapes.Path>().First()).ToArray();
-            if (headerGlyphs.Any(glyph => glyph.Stretch != Avalonia.Media.Stretch.None || glyph.Width != 16 || glyph.Height != 16))
-                throw new Exception($"Sidebar header icons are not drawn 1:1 in the shared 16px box: {string.Join(", ", headerGlyphs.Select(glyph => $"{glyph.Width}x{glyph.Height}/{glyph.Stretch}"))}.");
-            checks.Add("Sidebar search and add-folder icons render 1:1 in the shared 16px icon box");
-            var searchButton = C<Grid>("SidebarHeader").GetVisualDescendants().OfType<Avalonia.Controls.Button>()
-                .First(button => (ToolTip.GetTip(button)?.ToString() ?? "").Contains("筛选"));
+            var headerIcons = C<Grid>("SidebarHeader").GetVisualDescendants().OfType<Button>().ToArray();
+            if (headerIcons.Length != 2 || headerIcons.Any(button => button.Icon is null || button.ButtonType != ButtonType.Text))
+                throw new Exception("Sidebar header should keep exactly the filter and add-folder icon buttons.");
+            checks.Add("Sidebar filter and add-folder actions are AtomUI icon buttons");
+            var searchButton = headerIcons.First(button => (ToolTip.GetTip(button)?.ToString() ?? "").Contains("筛选"));
             searchButton.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Avalonia.Controls.Button.ClickEvent));
             await Task.Delay(200);
-            if (!C<Grid>("SidebarSearch").IsVisible)
-                throw new Exception("Clicking the search icon did not open the search row.");
-
-            if (!C<Grid>("SidebarSearch").IsVisible || C<Grid>("SidebarHeader").IsVisible
-                || C<TextBox>("ProjectFilter").Bounds.Width < 80 || C<Grid>("SidebarSearch").Bounds.Height < 20
-                || !C<TextBox>("ProjectFilter").IsFocused)
-                throw new Exception("The search field did not take over the sidebar header row.");
+            var filterEdit = C<TextBox>("ProjectFilter");
+            if (!filterEdit.IsVisible || C<Grid>("SidebarHeader").IsVisible || filterEdit.Bounds.Width < 80 || !filterEdit.IsFocused)
+                throw new Exception($"The filter field did not take over the sidebar header row: visible={filterEdit.IsVisible}, header={C<Grid>("SidebarHeader").IsVisible}, width={filterEdit.Bounds.Width}, focused={filterEdit.IsFocused}.");
             using(var searchBitmap = new RenderTargetBitmap(new Avalonia.PixelSize((int)Bounds.Width,(int)Bounds.Height)))
             { searchBitmap.Render(this); searchBitmap.Save(Path.Combine(output,"sidebar-search.png"), PngBitmapEncoderOptions.Default); }
-            searchButton = C<Grid>("SidebarHeader").GetVisualDescendants().OfType<Avalonia.Controls.Button>()
-                .First(button => (ToolTip.GetTip(button)?.ToString() ?? "").Contains("筛选"));
-            searchButton.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Avalonia.Controls.Button.ClickEvent));
-            if (C<Grid>("SidebarSearch").IsVisible || !C<Grid>("SidebarHeader").IsVisible)
-                throw new Exception("Closing the search field did not restore the sidebar header.");
+            ToggleProjectFilter();
+            if (filterEdit.IsVisible || !C<Grid>("SidebarHeader").IsVisible)
+                throw new Exception("Closing the filter field did not restore the sidebar header.");
             if (!ShortcutMatches("sidebar.toggle", Key.B, KeyModifiers.Control)
                 || !ShortcutMatches("project.add", Key.O, KeyModifiers.Control)
                 || !ShortcutMatches("project.filter", Key.F, KeyModifiers.Control)
@@ -176,29 +168,14 @@ public sealed partial class MainWindow
             await ExecuteShortcutAsync("inspector.toggle");
             if (!C<Border>("Inspector").IsVisible) throw new Exception("The inspector shortcut did not open the details panel.");
             await Task.Delay(150);
-            var inspectorCloseGlyph = C<Border>("Inspector").GetVisualDescendants().OfType<Avalonia.Controls.Shapes.Path>()
-                .FirstOrDefault(glyph => glyph.Classes.Contains("glyph-close"))
-                ?? throw new Exception("The inspector close button lost its close glyph.");
-            if (inspectorCloseGlyph.Stretch != Avalonia.Media.Stretch.None || Math.Abs(inspectorCloseGlyph.Bounds.Width - 12) > 0.1 || Math.Abs(inspectorCloseGlyph.Bounds.Height - 12) > 0.1)
-                throw new Exception($"Close glyphs are not one shared size: inspector close={inspectorCloseGlyph.Bounds.Width}x{inspectorCloseGlyph.Bounds.Height}, expected 12x12.");
-            checks.Add("Panel and dialog close glyphs share one 12px size");
+            if (!C<Border>("Inspector").GetVisualDescendants().OfType<Button>().Any(button => button.Icon is not null && (ToolTip.GetTip(button)?.ToString() ?? "").Contains("关闭")))
+                throw new Exception("The inspector lost its close icon button.");
             await ExecuteShortcutAsync("inspector.toggle");
             if (C<Border>("Inspector").IsVisible) throw new Exception("The inspector shortcut did not close the details panel.");
-            var toggleButton = C<Avalonia.Controls.Button>("SidebarToggleButton");
-            var toggleIcon = toggleButton.GetVisualDescendants().OfType<Avalonia.Controls.Shapes.Path>().First();
-            if (toggleButton.Bounds.Height > 20 || toggleButton.Bounds.Width > 24
-                || Math.Abs(toggleIcon.Bounds.Center.X - toggleButton.Bounds.Width / 2) > 1.5
-                || Math.Abs(toggleIcon.Bounds.Center.Y - toggleButton.Bounds.Height / 2) > 1.5
-                || toggleIcon.Stretch != Avalonia.Media.Stretch.None)
-                throw new Exception($"Status bar icon is not centered or compact: button={toggleButton.Bounds}, icon={toggleIcon.Bounds}, stretch={toggleIcon.Stretch}.");
+            var toggleButton = C<Button>("SidebarToggleButton");
+            if (toggleButton.Icon is null || toggleButton.Bounds.Height > 28)
+                throw new Exception($"The status bar sidebar toggle is not a compact icon button: {toggleButton.Bounds}.");
             checks.Add("Sidebar collapses from the status bar icon and the filter field opens on demand");
-            var titleGlyphs = this.GetVisualDescendants().OfType<Avalonia.Controls.Button>()
-                .Where(button => button.Classes.Contains("title-icon"))
-                .SelectMany(button => button.GetVisualDescendants().OfType<Avalonia.Controls.Shapes.Path>())
-                .Where(glyph => !glyph.Classes.Contains("glyph-close")).ToArray();
-            if (titleGlyphs.Length != 5 || titleGlyphs.Any(glyph => glyph.Stretch != Avalonia.Media.Stretch.None || glyph.Width != 16 || glyph.Height != 16))
-                throw new Exception($"Title action icons are not drawn 1:1 in the shared 16px box: {string.Join(", ", titleGlyphs.Select(glyph => $"{glyph.Width}x{glyph.Height}/{glyph.Stretch}"))}.");
-            checks.Add("Command, theme, settings, search and add-folder icons share one 16px 1:1 icon box");
             if (this.FindControl<StackPanel>("SessionTabs") is not null) throw new Exception("The workspace tab strip is still present.");
             var workspaceTitleEditor = C<TextBox>("WorkspaceTitleEdit");
             if (workspaceTitleEditor.Text != WorkspaceLayout.Current(_layout)?.Name)
@@ -258,6 +235,23 @@ public sealed partial class MainWindow
             catch (InvalidDataException) { foreignRejected = true; }
             if (!foreignRejected) throw new Exception("A manifest from another repository was accepted.");
             checks.Add("Update manifests validate whatever the repository name casing is");
+            using (var signer = System.Security.Cryptography.ECDsa.Create(System.Security.Cryptography.ECCurve.NamedCurves.nistP256))
+            {
+                var pubPem = signer.ExportSubjectPublicKeyInfoPem();
+                var signedManifest = new ChannelManifest
+                {
+                    SchemaVersion = 1, Channel = "preview", Version = "0.1.0-preview.8",
+                    Assets = [new UpdateAsset { Runtime = "win-x64", FileName = "TermFold-0.1.0-preview.8-win-x64.zip", Sha256 = new string('a', 64), Size = 1234 }]
+                };
+                signedManifest.Signature = Convert.ToBase64String(signer.SignData(UpdateService.CanonicalManifestPayload(signedManifest), System.Security.Cryptography.HashAlgorithmName.SHA256));
+                UpdateService.VerifyChannelSignature(signedManifest, pubPem);
+                signedManifest.Assets[0].Sha256 = new string('b', 64);
+                var rejected = false;
+                try { UpdateService.VerifyChannelSignature(signedManifest, pubPem); }
+                catch (InvalidDataException) { rejected = true; }
+                if (!rejected) throw new Exception("Tampered update manifest passed signature verification.");
+            }
+            checks.Add("Channel manifest ECDSA signature verification accepts valid payloads and rejects tampered hashes");
             // ---- update flow: status bar entry, non-modal download window, deferred install ----
             var payloadDirectory = Path.Combine(Program.DataDirectory, "Updates", "simulated");
             Directory.CreateDirectory(payloadDirectory);
@@ -358,10 +352,41 @@ public sealed partial class MainWindow
             await _terminals[a.Id].SendInputAsync("Write-Output ('WB_UI_NATIVE_' + 'OK_你好')\r");
             await UntilAsync(async () => await _terminals[a.Id].FindInBufferAsync("WB_UI_NATIVE_OK_你好") > 0 && await _terminals[a.Id].FindInBufferAsync("Write-Output") > 0);
             checks.Add("Native terminal rendered interactive PowerShell output including Chinese");
+
+            // TF-P0-4 automated checks: Ctrl+Space is not intercepted by ShortcutMap, and LineEdit accepts CJK + fullwidth + emoji.
+            if (ShortcutMap.Commands.Any(cmd => cmd.Key == Key.Space && cmd.Modifiers == KeyModifiers.Control))
+                throw new Exception("Ctrl+Space must not be bound by ShortcutMap so IME/terminal receives it.");
+            var imeProbe = C<TextBox>("ProjectFilter");
+            var savedFilter = imeProbe.Text;
+            imeProbe.Text = "中文输入法，全角标点！🚀";
+            if (imeProbe.Text != "中文输入法，全角标点！🚀")
+                throw new Exception("LineEdit corrupted CJK/fullwidth/emoji text.");
+            imeProbe.Text = savedFilter;
+            checks.Add("IME guard: Ctrl+Space stays free and LineEdit preserves CJK, fullwidth punctuation and emoji");
+            Localization.Strings.SetLanguage("zh-TW");
+            if (Application.Current!.Resources["L10n.Sidebar.Projects"]?.ToString() != "工作目錄")
+                throw new Exception("Traditional Chinese localization did not update resource dictionary.");
+            Localization.Strings.SetLanguage("en-US");
+            if (Application.Current!.Resources["L10n.Sidebar.Projects"]?.ToString() != "PROJECTS")
+                throw new Exception("English localization did not update resource dictionary.");
+            Localization.Strings.SetLanguage("zh-CN");
+            if (Application.Current!.Resources["L10n.Sidebar.Projects"]?.ToString() != "工作目录")
+                throw new Exception("Simplified Chinese localization did not restore resource dictionary.");
+            checks.Add("Three-language localization (zh-CN, zh-TW, en-US) switches live resources cleanly");
+            // Top-right SearchButton opens Command Palette (FormDialog with non-IFormItemAware StackPanel).
+            var paletteButton = titleActions.Children.OfType<WindowTitleBarButton>().First();
+            paletteButton.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Avalonia.Controls.Button.ClickEvent));
+            await Task.Delay(350);
+            var paletteWin = (Application.Current!.ApplicationLifetime as Avalonia.Controls.ApplicationLifetimes.IClassicDesktopStyleApplicationLifetime)?
+                .Windows.OfType<FormDialog>().FirstOrDefault(w => w.Title == Localization.Strings.T("Palette.Title"));
+            if (paletteWin is null)
+                throw new Exception("Top-right search button did not open Command Palette.");
+            paletteWin.Close(false);
+            checks.Add("Top-right search button opens Command Palette without IFormItemAware errors");
             _settings.TerminalBackground = "#123456"; _settings.TerminalBackgroundOpacity = 50; await ApplyThemeAsync();
             // The terminal colour now lands on the pane tint (the terminal itself stays clear), so the gap
             // around the terminal and the pane header get the exact same colour instead of a clear hole.
-            if (Application.Current!.Resources["TerminalSurface"] is not SolidColorBrush tintedPane
+            if (Application.Current!.Resources["SurfaceTerminal"] is not SolidColorBrush tintedPane
                 || tintedPane.Color.A is < 126 or > 129
                 || tintedPane.Color.R != 0x12 || tintedPane.Color.G != 0x34 || tintedPane.Color.B != 0x56)
                 throw new Exception("Terminal background color/opacity was not applied to the pane tint.");
@@ -371,29 +396,27 @@ public sealed partial class MainWindow
             // window was the reported bug, so every chrome palette brush has to carry the same alpha.
             // Chrome keeps a little more body than the terminal (0.5 -> 0.5875), so the window has hierarchy
             // instead of one flat haze, while both stay translucent.
-            foreach (var key in new[] { "Canvas", "Surface", "Raised" })
+            foreach (var key in new[] { "SurfaceLayout", "SurfaceContainer", "SurfaceElevated" })
                 if (ResourceAlpha(key) is < 148 or > 152)
                     throw new Exception($"Chrome brush {key} ignored the window opacity (alpha {ResourceAlpha(key)}).");
-            if (ResourceAlpha("Surface") <= 129)
+            if (ResourceAlpha("SurfaceContainer") <= 129)
                 throw new Exception("The chrome is not allowed to be as transparent as the terminal area.");
             // The pane frame carries the terminal tint: without it the gap around the terminal and the pane
             // header sit on the bare desktop and their text becomes unreadable.
-            if (ResourceAlpha("TerminalSurface") is < 126 or > 129)
-                throw new Exception($"The pane frame lost its tint, the area around the terminal would be fully clear (alpha {ResourceAlpha("TerminalSurface")}).");
+            if (ResourceAlpha("SurfaceTerminal") is < 126 or > 129)
+                throw new Exception($"The pane frame lost its tint, the area around the terminal would be fully clear (alpha {ResourceAlpha("SurfaceTerminal")}).");
             if (_terminals[a.Id].Background is not ISolidColorBrush { Color.A: 0 })
                 throw new Exception("The terminal control must paint a clear background so the pane tint stays the only layer.");
-            if (ResourceAlpha("DialogSurface") != 255)
-                throw new Exception("The dialog shell must stay opaque while the window is translucent.");
             if (WindowAlpha() != 0)
                 throw new Exception($"A translucent window did not switch its window background to transparent (alpha {WindowAlpha()}).");
             if (ActualTransparencyLevel == WindowTransparencyLevel.None)
                 throw new Exception("The window admitted no transparency level, so no backdrop can be drawn.");
 
             _settings.TerminalBackground = "theme"; _settings.TerminalBackgroundOpacity = 0; await ApplyThemeAsync();
-            if (Application.Current!.Resources["TerminalSurface"] is not Avalonia.Media.ISolidColorBrush transparentSurface || transparentSurface.Color.A != 0)
-                throw new Exception($"A fully transparent terminal did not switch its surface brush to transparent (material={_settings.BackdropMaterial}, brush={Application.Current!.Resources["TerminalSurface"]}).");
-            if (ResourceAlpha("Surface") != 0)
-                throw new Exception($"A fully transparent window left its chrome panels opaque (alpha {ResourceAlpha("Surface")}).");
+            if (Application.Current!.Resources["SurfaceTerminal"] is not Avalonia.Media.ISolidColorBrush transparentSurface || transparentSurface.Color.A != 0)
+                throw new Exception($"A fully transparent terminal did not switch its surface brush to transparent (material={_settings.BackdropMaterial}, brush={Application.Current!.Resources["SurfaceTerminal"]}).");
+            if (ResourceAlpha("SurfaceContainer") != 0)
+                throw new Exception($"A fully transparent window left its chrome panels opaque (alpha {ResourceAlpha("SurfaceContainer")}).");
 
             if (OperatingSystem.IsWindows())
             {
@@ -418,7 +441,7 @@ public sealed partial class MainWindow
                 _settings.BackdropMaterial = "transparent"; await ApplyThemeAsync(); await Task.Delay(400);
                 if (WindowsBackdrop.LastPath != "none")
                     throw new Exception($"Pure transparency left a window material active ({WindowsBackdrop.LastPath}).");
-                if (ResourceAlpha("Surface") is < 148 or > 152)
+                if (ResourceAlpha("SurfaceContainer") is < 148 or > 152)
                     throw new Exception("Pure transparency did not keep the chrome panel alpha.");
                 if (WindowAlpha() != 0)
                     throw new Exception("Pure transparency did not keep the window itself transparent.");
@@ -428,7 +451,7 @@ public sealed partial class MainWindow
                     throw new Exception($"The blur material did not use the Win32 accent path (path {WindowsBackdrop.LastPath}).");
 
                 _settings.BackdropMaterial = "off"; await ApplyThemeAsync(); await Task.Delay(400);
-                if (ResourceAlpha("Surface") != 255)
+                if (ResourceAlpha("SurfaceContainer") != 255)
                     throw new Exception("Turning the backdrop off did not make the chrome panels opaque again.");
                 if (WindowAlpha() != 255)
                     throw new Exception("Turning the backdrop off did not restore an opaque window.");
@@ -479,27 +502,31 @@ public sealed partial class MainWindow
             checks.Add("Windows Terminal parity gestures: Ctrl+Shift+wheel opacity step and F11 full screen");
 
             _settings.TerminalBackground = "theme"; _settings.TerminalBackgroundOpacity = 40; await ApplyThemeAsync();
-            if (ResourceAlpha("TerminalSurface") is < 100 or > 104)
-                throw new Exception($"Theme background ignored the opacity setting (alpha {ResourceAlpha("TerminalSurface")}).");
+            if (ResourceAlpha("SurfaceTerminal") is < 100 or > 104)
+                throw new Exception($"Theme background ignored the opacity setting (alpha {ResourceAlpha("SurfaceTerminal")}).");
             _settings.TerminalBackground = "theme"; _settings.TerminalBackgroundOpacity = 100; await ApplyThemeAsync();
             checks.Add("Window-wide transparency, backdrop materials and opacity shortcuts apply live");
             var originalColorTheme = _settings.ColorTheme;
             var originalAppearance = _settings.Theme;
-            foreach (var preset in AppThemeCatalog.Presets)
+            var presetLooks = new HashSet<(Color Layout, Color Container, Color Primary)>();
+            foreach (var preset in ColorThemes.Ids)
             foreach (var appearance in new[] { "dark", "light" })
             {
-                _settings.ColorTheme = preset.Id; _settings.Theme = appearance; await ApplyThemeAsync();
-                var expected = Color.Parse(AppThemeCatalog.Resolve(preset.Id, appearance == "dark").Accent);
-                if (Application.Current!.Resources["Accent"] is not SolidColorBrush appAccent || appAccent.Color != expected)
-                    throw new Exception($"App palette failed for {preset.Name} ({appearance}).");
-                var manager = Application.Current.GetThemeManager();
-                if (manager?.CurrentSelection is not { } selection ||
-                    !selection.Seeds.TryGetValue("ColorPrimary", out var atomAccent) ||
-                    string.IsNullOrWhiteSpace(atomAccent) || Color.Parse(atomAccent) != expected)
-                    throw new Exception($"AtomUI primary seed failed for {preset.Name} ({appearance}).");
+                _settings.ColorTheme = preset; _settings.Theme = appearance; await ApplyThemeAsync();
+                var manager = Application.Current!.GetThemeManager();
+                if (manager?.CurrentSelection is not { } selection || selection.ThemeId != preset
+                    || selection.Appearance != (appearance == "dark" ? ThemeAppearance.Dark : ThemeAppearance.Light)
+                    || selection.Density != AtomUI.Theme.Languages.DesignDensity.Compact)
+                    throw new Exception($"AtomUI did not commit preset {preset} ({appearance}, compact).");
+                var layoutToken = Token(SharedTokenKind.ColorBgLayout, Colors.Transparent);
+                if (Application.Current.Resources["SurfaceLayout"] is not SolidColorBrush surface || surface.Color != layoutToken)
+                    throw new Exception($"Window surfaces do not follow the ColorBgLayout token for {preset} ({appearance}).");
+                presetLooks.Add((layoutToken, Token(SharedTokenKind.ColorBgContainer, Colors.Transparent), Token(SharedTokenKind.ColorPrimary, Colors.Transparent)));
             }
+            if (presetLooks.Count != ColorThemes.Ids.Count * 2)
+                throw new Exception($"Colour presets do not produce distinct looks ({presetLooks.Count} of {ColorThemes.Ids.Count * 2}).");
             _settings.ColorTheme = originalColorTheme; _settings.Theme = originalAppearance; await ApplyThemeAsync();
-            checks.Add("All five color presets apply in light and dark modes to app resources and AtomUI ColorPrimary");
+            checks.Add("All five colour presets commit through the AtomUI theme manager in light and dark, compact density");
 
             await ExecuteShortcutAsync("pane.split-vertical");
             var b = Session ?? throw new InvalidOperationException("Vertical split did not select its new terminal."); created.Add(b.Id);
@@ -544,11 +571,11 @@ public sealed partial class MainWindow
             var opacityBeforeShortcut = _settings.TerminalBackgroundOpacity;
             OnKeyDown(this, new KeyEventArgs { Key = Key.Down, KeyModifiers = KeyModifiers.Control | KeyModifiers.Alt });
             if (_settings.TerminalBackgroundOpacity >= opacityBeforeShortcut) throw new Exception("Opacity shortcut did not lower the window background opacity.");
-            if (ResourceAlpha("Surface") >= 255)
+            if (ResourceAlpha("SurfaceContainer") >= 255)
                 throw new Exception("Opacity shortcut did not reach the chrome panels.");
             OnKeyDown(this, new KeyEventArgs { Key = Key.D0, KeyModifiers = KeyModifiers.Control | KeyModifiers.Alt });
             if (_settings.TerminalBackgroundOpacity != 100) throw new Exception("Opacity reset failed.");
-            if (ResourceAlpha("Surface") != 255)
+            if (ResourceAlpha("SurfaceContainer") != 255)
                 throw new Exception("Opacity reset did not restore opaque panels.");
             await CreateShellAsync(newWorkspace: true); var other = Session!; created.Add(other.Id);
             var otherWorkspace = WorkspaceLayout.Current(_layout)!;
@@ -682,10 +709,9 @@ public sealed partial class MainWindow
             using(var bitmap = new RenderTargetBitmap(new Avalonia.PixelSize((int)Bounds.Width,(int)Bounds.Height)))
             { bitmap.Render(this); bitmap.Save(Path.Combine(output,"desktop-dark.png"), PngBitmapEncoderOptions.Default); }
             _settings.Theme = "light"; await ApplyThemeAsync(); await Task.Delay(500);
-            var lightMuted = Color.Parse(AppThemeCatalog.Resolve(_settings.ColorTheme, false).Muted);
-            if (_paneTitles.TryGetValue(a.Id, out var caption) && caption.Foreground is ISolidColorBrush captionBrush
-                && captionBrush.Color != lightMuted)
-                throw new Exception("Pane captions kept the dark-theme colour after switching to light.");
+            if (Application.Current!.Resources["SurfaceContainer"] is not SolidColorBrush lightSurface
+                || lightSurface.Color != Token(SharedTokenKind.ColorBgContainer, Colors.Transparent))
+                throw new Exception("Window surfaces kept the dark-theme colour after switching to light.");
             using(var lightBitmap = new RenderTargetBitmap(new Avalonia.PixelSize((int)Bounds.Width,(int)Bounds.Height)))
             { lightBitmap.Render(this); lightBitmap.Save(Path.Combine(output,"desktop-light.png"), PngBitmapEncoderOptions.Default); }
             _settings.Theme = "dark"; await ApplyThemeAsync(); await Task.Delay(500); checks.Add("Light and dark themes applied");
@@ -815,9 +841,9 @@ public sealed partial class MainWindow
                 throw new Exception("Restart all did not restart each restored pane in its saved directory.");
             checks.Add("Host crash preserves three-pane layout, titles and cwd; restart workspace restores all processes");
             Notice("自动消失验证");
-            if (!C<Border>("NoticeBorder").IsVisible) throw new Exception("A success notice was not shown.");
+            if (!C<Alert>("NoticeAlert").IsVisible) throw new Exception("A success notice was not shown.");
             await Task.Delay(6500);
-            if (C<Border>("NoticeBorder").IsVisible) throw new Exception("A success notice did not clear itself.");
+            if (C<Alert>("NoticeAlert").IsVisible) throw new Exception("A success notice did not clear itself.");
             checks.Add("Success notices clear themselves while errors stay until dismissed");
             // The update flow stops the host before the installer replaces host binaries; without it the
             // installer has to ask again (or fails on a locked file). Run last: it ends the isolated host.
@@ -870,3 +896,5 @@ public sealed partial class MainWindow
         throw new TimeoutException("Timed out waiting for terminal render/output.");
     }
 }
+
+#endif

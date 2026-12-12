@@ -5,6 +5,16 @@ namespace TermFold.SessionHost;
 /// without altering output. Sequences may span reads, and an unterminated sequence is bounded so a
 /// hostile program cannot grow host memory.
 /// </summary>
+internal readonly record struct OscObservation(
+    string? Directory = null,
+    string? Title = null,
+    string? AgentState = null,
+    int? CommandExitCode = null,
+    bool Attention = false)
+{
+    public bool HasAny => Directory is not null || Title is not null || AgentState is not null || CommandExitCode.HasValue || Attention;
+}
+
 internal sealed class OscDirectoryTracker
 {
     private const int MaxPayload = 4096;
@@ -17,7 +27,14 @@ internal sealed class OscDirectoryTracker
     /// <summary>Feeds raw output and returns the last accepted directory/title update in this chunk.</summary>
     public (string? Directory, string? Title) Feed(ReadOnlySpan<byte> data)
     {
-        (string? Directory, string? Title) accepted = default;
+        var obs = FeedAll(data);
+        return (obs.Directory, obs.Title);
+    }
+
+    /// <summary>Feeds raw output and merges directory, title, shell command boundaries (OSC 133/633) and attention cues.</summary>
+    public OscObservation FeedAll(ReadOnlySpan<byte> data)
+    {
+        var accepted = new OscObservation();
         foreach (var b in data)
         {
             switch (_state)
@@ -29,12 +46,12 @@ internal sealed class OscDirectoryTracker
                     _state = b switch { (byte)']' => BeginOsc(), 0x1B => State.Escape, _ => State.Normal };
                     break;
                 case State.Osc:
-                    if (b == 0x07) { if (Complete() is { } bel) accepted = bel; }
+                    if (b == 0x07) { accepted = Merge(accepted, Complete()); }
                     else if (b == 0x1B) _state = State.OscEscape;
                     else if (!Append(b)) _state = State.Discard;
                     break;
                 case State.OscEscape:
-                    if (b == (byte)'\\') { if (Complete() is { } st) accepted = st; }
+                    if (b == (byte)'\\') { accepted = Merge(accepted, Complete()); }
                     else if (b == 0x1B) _state = State.OscEscape;
                     else { _state = State.Osc; if (!Append(b)) _state = State.Discard; }
                     break;
@@ -49,6 +66,17 @@ internal sealed class OscDirectoryTracker
             }
         }
         return accepted;
+    }
+
+    private static OscObservation Merge(OscObservation current, OscObservation? next)
+    {
+        if (next is not { } n) return current;
+        return new OscObservation(
+            n.Directory ?? current.Directory,
+            n.Title ?? current.Title,
+            n.AgentState ?? current.AgentState,
+            n.CommandExitCode ?? (n.AgentState == "working" ? null : current.CommandExitCode),
+            current.Attention || n.Attention);
     }
 
     private State BeginOsc()
@@ -69,7 +97,7 @@ internal sealed class OscDirectoryTracker
         return true;
     }
 
-    private (string? Directory, string? Title)? Complete()
+    private OscObservation? Complete()
     {
         var text = new string(_payload, 0, _length);
         _state = State.Normal;
@@ -77,14 +105,34 @@ internal sealed class OscDirectoryTracker
         if (text.StartsWith("7;", StringComparison.Ordinal))
         {
             // OSC 7 carries the working directory: file://host/path.
-            return TryParseLocalDirectory(text[2..], out var directory) ? (directory, null) : null;
+            return TryParseLocalDirectory(text[2..], out var directory) ? new OscObservation(Directory: directory) : null;
         }
         if (text.StartsWith("0;", StringComparison.Ordinal) || text.StartsWith("2;", StringComparison.Ordinal))
         {
             // OSC 0/2 carry the window title. Keep it short and free of control characters.
             var title = text[2..].Trim();
             if (title.Length is 0 or > 512 || title.Any(char.IsControl)) return null;
-            return (null, title);
+            return new OscObservation(Title: title);
+        }
+        if (text.StartsWith("133;", StringComparison.Ordinal) || text.StartsWith("633;", StringComparison.Ordinal))
+        {
+            var body = text[4..];
+            var parts = body.Split(';');
+            if (parts.Length == 0 || parts[0].Length == 0) return null;
+            return parts[0] switch
+            {
+                "A" => new OscObservation(AgentState: "idle"),
+                "B" or "C" => new OscObservation(AgentState: "working"),
+                "D" => new OscObservation(AgentState: "idle", CommandExitCode: parts.Length > 1 && int.TryParse(parts[1], out var code) ? code : 0),
+                _ => null
+            };
+        }
+        // OSC 9 (excluding 9;4;... progress bars), OSC 99, and iTerm2 RequestAttention request user attention.
+        if ((text.StartsWith("9;", StringComparison.Ordinal) && !text.StartsWith("9;4;", StringComparison.Ordinal))
+            || text.StartsWith("99;", StringComparison.Ordinal)
+            || text.StartsWith("1337;RequestAttention=", StringComparison.Ordinal))
+        {
+            return new OscObservation(Attention: true);
         }
         return null;
     }

@@ -14,7 +14,7 @@ internal sealed class HostedSession
     private readonly LinkedList<OutputFrame> _replay = new();
     private readonly SemaphoreSlim _inputGate = new(1);
     private readonly HostLog _log;
-    private readonly Action _changed;
+    private readonly Action<SessionInfo> _changed;
     private Subscription? _subscriber;
     private int _replayBytes;
     private long _offset;
@@ -24,12 +24,18 @@ internal sealed class HostedSession
     private int _columns;
     private int _rows;
     private string? _oscTitle;
+    private string _titleSource = "osc";
+    private string _agentState = "unknown";
+    private DateTimeOffset? _attentionAt;
+    private string? _stateSource;
+    private int? _lastCommandExitCode;
     private readonly Task _pump;
+    private int _ptyDisposed;
     private readonly OscDirectoryTracker _directories = new();
     private readonly DateTimeOffset _createdAt = DateTimeOffset.UtcNow;
     public LaunchSpec Launch { get; private set; }
 
-    public HostedSession(LaunchSpec launch, IPtyConnection pty, int replayLimit, HostLog log, Action changed)
+    public HostedSession(LaunchSpec launch, IPtyConnection pty, int replayLimit, HostLog log, Action<SessionInfo> changed)
     {
         Launch = launch;
         _name = launch.Name;
@@ -49,20 +55,40 @@ internal sealed class HostedSession
         Id = Launch.Id!, Name = _name, ProjectId = Launch.ProjectId, Executable = Launch.Executable,
         Arguments = Launch.Arguments, WorkingDirectory = Launch.WorkingDirectory, Pid = _pid,
         State = _exitCode.HasValue ? "exited" : "running", ExitCode = _exitCode, ExitSignal = _exitSignal,
-        Columns = _columns, Rows = _rows, CreatedAt = _createdAt, OscTitle = _oscTitle, Launch = Launch with { Name = _name, Columns = _columns, Rows = _rows }
+        Columns = _columns, Rows = _rows, CreatedAt = _createdAt, OscTitle = _oscTitle, TitleSource = _titleSource,
+        AgentState = _agentState, AttentionAt = _attentionAt, StateSource = _stateSource, LastCommandExitCode = _lastCommandExitCode,
+        Launch = Launch with { Name = _name, Columns = _columns, Rows = _rows }
     };
 
-    public SessionInfo Rename(string name)
+    public SessionInfo SetState(string agentState, string? stateSource = "hook", DateTimeOffset? attentionAt = null)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(agentState);
+        lock (_gate)
+        {
+            _agentState = agentState;
+            _stateSource = stateSource ?? "hook";
+            if (attentionAt.HasValue) _attentionAt = attentionAt;
+            else if (agentState == "blocked") _attentionAt = DateTimeOffset.UtcNow;
+            if (agentState == "working") _lastCommandExitCode = null;
+            return InfoLocked();
+        }
+    }
+    public SessionInfo Rename(string name, string? titleSource = "manual")
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(name);
-        lock (_gate) { _name = name; return InfoLocked(); }
+        lock (_gate)
+        {
+            _name = name;
+            _titleSource = titleSource == "osc" ? "osc" : "manual";
+            return InfoLocked();
+        }
     }
 
     public (AttachResult Result, Subscription Subscription) Attach()
     {
         lock (_gate)
         {
-            if (_subscriber is not null) throw new InvalidOperationException("Session already has an attached client");
+            if (_subscriber is not null) throw new HostCodedException(ErrorCodes.AlreadyAttached, "Session already has an attached client");
             var sub = new Subscription();
             // Coalesce the snapshot so many tiny PTY reads cannot exhaust the subscriber queue during attach.
             if (_replayBytes > 0)
@@ -93,7 +119,7 @@ internal sealed class HostedSession
         await _inputGate.WaitAsync(cancellationToken);
         try
         {
-            lock (_gate) if (_exitCode.HasValue) throw new InvalidOperationException("Session has exited");
+            lock (_gate) if (_exitCode.HasValue) throw new HostCodedException(ErrorCodes.Exited, "Session has exited");
             await _pty.WriterStream.WriteAsync(data, cancellationToken);
             await _pty.WriterStream.FlushAsync(cancellationToken);
         }
@@ -105,11 +131,11 @@ internal sealed class HostedSession
         ValidateSize(columns, rows);
         lock (_gate)
         {
-            if (_exitCode.HasValue) throw new InvalidOperationException("Session has exited");
+            if (_exitCode.HasValue) throw new HostCodedException(ErrorCodes.Exited, "Session has exited");
             _pty.Resize(columns, rows);
             _columns = columns;
             _rows = rows;
-            _changed();
+            _changed(InfoLocked());
         }
     }
     public static void ValidateSize(int columns, int rows)
@@ -125,11 +151,22 @@ internal sealed class HostedSession
         await _pump.WaitAsync(TimeSpan.FromSeconds(10));
     }
 
+    /// <summary>
+    /// Never throws for a stuck reader: a detached grandchild can hold the PTY open past the stop deadline,
+    /// and shutdown/delete must still release every other session. Disposing the PTY unblocks the reader.
+    /// </summary>
     public async Task ReleaseAsync()
     {
-        await StopAsync();
+        try { await StopAsync(); }
+        catch (Exception ex) { _log.Write($"release {Launch.Id}: stop did not complete: {ex.GetType().Name}: {ex.Message}"); }
         lock (_gate) { _subscriber?.Complete(); _subscriber = null; }
-        _pty.Dispose();
+        DisposePty();
+    }
+
+    private void DisposePty()
+    {
+        if (Interlocked.Exchange(ref _ptyDisposed, 1) != 0) return;
+        try { _pty.Dispose(); } catch (Exception ex) { _log.Write($"pty dispose {Launch.Id}: {ex.Message}"); }
     }
 
     private async Task PumpAsync()
@@ -142,7 +179,7 @@ internal sealed class HostedSession
                 var read = await _pty.ReaderStream.ReadAsync(buffer);
                 if (read == 0) break;
                 // OSC 7 is observed before publishing so restart and restore use the latest directory.
-                var reported = _directories.Feed(buffer.AsSpan(0, read));
+                var reported = _directories.FeedAll(buffer.AsSpan(0, read));
                 lock (_gate)
                 {
                     var frame = new OutputFrame(_offset, buffer.AsSpan(0, read).ToArray());
@@ -166,9 +203,23 @@ internal sealed class HostedSession
                             _replay.AddFirst(new OutputFrame(first.Offset + excess, first.Data[excess..]));
                             _replayBytes -= excess;
                         }
-                    }                    if (reported.Directory is not null) Launch = Launch with { WorkingDirectory = reported.Directory };
+                    }
+                    if (reported.Directory is not null) Launch = Launch with { WorkingDirectory = reported.Directory };
                     if (reported.Title is not null) _oscTitle = reported.Title;
-                    if (reported.Directory is not null || reported.Title is not null) _changed();
+                    if (reported.AgentState is not null)
+                    {
+                        _agentState = reported.AgentState;
+                        _stateSource = "osc";
+                        if (reported.AgentState == "working") _lastCommandExitCode = null;
+                    }
+                    if (reported.CommandExitCode.HasValue) _lastCommandExitCode = reported.CommandExitCode;
+                    if (reported.Attention)
+                    {
+                        _attentionAt = DateTimeOffset.UtcNow;
+                        _agentState = "blocked";
+                        _stateSource = "osc";
+                    }
+                    if (reported.HasAny) _changed(InfoLocked());
                     if (_subscriber is not null) PublishLocked(Message.Create(null, "output", frame));
                 }
             }
@@ -189,11 +240,11 @@ internal sealed class HostedSession
                     _exitSignal = reaped ? _pty.ExitSignal : 0;
                     if (_subscriber is not null) PublishLocked(Message.Create(null, "exit", new ExitFrame(_exitCode.Value, _exitSignal)));
                 }
-                _changed();
+                _changed(InfoLocked());
                 _log.Write($"exited {Launch.Id} code={_exitCode} signal={_exitSignal} reaped={reaped}");
             }
             catch (Exception ex) { _log.Write($"exited {Launch.Id} reap failed: {ex.Message}"); }
-            finally { try { _pty.Dispose(); } catch (Exception ex) { _log.Write($"pty dispose {Launch.Id}: {ex.Message}"); } }
+            finally { DisposePty(); }
         }
     }
     private void PublishLocked(Message message)

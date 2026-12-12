@@ -1,117 +1,174 @@
+using AtomUI.Controls;
+using AtomUI.Desktop.Controls;
 using Avalonia;
 using Avalonia.Controls;
-using Avalonia.Layout;
-using Avalonia.LogicalTree;
 using Avalonia.Input;
 using Avalonia.Interactivity;
+using Avalonia.Layout;
+using Avalonia.LogicalTree;
 using Avalonia.Media;
-using AButton = AtomUI.Desktop.Controls.Button;
 
 namespace TermFold.Desktop;
 
+/// <summary>
+/// A modal form window built from AtomUI parts: an <see cref="AtomUI.Desktop.Controls.Window" /> for the frame and
+/// title bar (only the close caption is shown), a vertical <see cref="Form" /> for the fields and a footer with the
+/// primary and secondary actions. The save callback runs before the window closes; an exception it throws keeps the
+/// window open and shows its message above the buttons.
+/// </summary>
 internal sealed class FormDialog : Window
 {
-    public StackPanel Fields { get; } = new() { Spacing = 14 };
-    private readonly TextBlock _error = new() { Foreground = Brushes.IndianRed, TextWrapping = TextWrapping.Wrap, IsVisible = false };
-    private readonly StackPanel _actions = new() { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Spacing = 10 };
-    private readonly Border _actionBar;
+    public Form Fields { get; } = new()
+    {
+        FormLayout = FormLayout.Vertical, IsShowColon = false, RequiredMark = FormRequiredMark.Hidden
+    };
+    private readonly Alert _error = new() { Type = AlertType.Error, IsShowIcon = true, IsVisible = false };
+    private readonly StackPanel _extraContent = new() { Spacing = 10 };
+    private readonly StackPanel _actions = new() { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Spacing = 8 };
+    private readonly Control _actionBar;
     /// <summary>Lets a child dialog consume Escape (for example while recording a shortcut).</summary>
     internal Func<bool>? EscapeHook;
+
     public FormDialog(string title, double width = 560)
     {
-        Title = title; Width = width; MaxHeight = 760; SizeToContent = SizeToContent.Height;
-        WindowDecorations = WindowDecorations.None;
+        Title = title;
+        Width = width;
+        MaxHeight = 760;
+        SizeToContent = SizeToContent.Height;
+        CanResize = false;
+        ShowInTaskbar = false;
+        IsMinimizeCaptionButtonVisible = false;
+        IsMaximizeCaptionButtonVisible = false;
+        WindowStartupLocation = WindowStartupLocation.CenterOwner;
         AddHandler(KeyDownEvent, (_, e) =>
         {
-            if (e.Key != Key.Escape) return;
+            if (e.Key != Key.Escape)
+            {
+                return;
+            }
             e.Handled = true;
-            if (EscapeHook?.Invoke() == true) return;
+            if (EscapeHook?.Invoke() == true)
+            {
+                return;
+            }
             Close(false);
         }, RoutingStrategies.Tunnel);
-        Opened += (_, _) =>
+        Opened += (_, _) => this.GetLogicalDescendants().OfType<TextBox>().FirstOrDefault()?.Focus();
+
+        // The footer sits outside the scroll area so Save/Reset stay visible in long forms.
+        _actionBar = new StackPanel
         {
-            var firstInput = this.GetLogicalDescendants().OfType<TextBox>().FirstOrDefault();
-            firstInput?.Focus();
-        };
-        CanResize = false; WindowStartupLocation = WindowStartupLocation.CenterOwner;
-        Background = Brushes.Transparent;
-        TransparencyLevelHint = [WindowTransparencyLevel.Transparent];
-        var outer = new StackPanel { Margin = new Thickness(24, 20, 24, 22), Spacing = 16 };
-        var header = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto") };
-        var heading = new TextBlock { Text = title, FontSize = 18, FontWeight = FontWeight.SemiBold, VerticalAlignment = VerticalAlignment.Center };
-        heading.PointerPressed += (_, e) => { if (e.GetCurrentPoint(this).Properties.IsLeftButtonPressed) BeginMoveDrag(e); };
-        var close = new Button
-        {
-            Classes = { "title-icon" },
-            Content = new Avalonia.Controls.Shapes.Path
-            {
-                Data = Avalonia.Media.Geometry.Parse("M1,1 L11,11 M11,1 L1,11"), Width = 12, Height = 12,
-                Stretch = Avalonia.Media.Stretch.None, Classes = { "glyph-close" }
-            }
-        };
-        ToolTip.SetTip(close, "关闭 · Esc");
-        close.Click += (_, _) => Close(false);
-        Grid.SetColumn(close, 1); header.Children.Add(heading); header.Children.Add(close);
-        outer.Children.Add(header);
-        outer.Children.Add(new Border { Height = 1, Classes = { "dialog-rule" } });
-        outer.Children.Add(Fields);
-        // The action bar sits outside the scroll area so Save/Reset stay visible in long forms.
-        _actionBar = new Border
-        {
-            Name = "DialogActionBar", IsVisible = false, BorderThickness = new Thickness(0, 1, 0, 0), Classes = { "dialog-actions" },
-            Padding = new Thickness(0, 10, 0, 0), Margin = new Thickness(24, 0, 24, 16),
-            Child = new StackPanel { Spacing = 6, Children = { _error, _actions } }
+            Name = "DialogActionBar", IsVisible = false, Spacing = 8, Margin = new Thickness(24, 0, 24, 16),
+            Children = { new Separator(), _error, _actions }
         };
         var shell = new Grid { RowDefinitions = new RowDefinitions("*,Auto") };
-        shell.Children.Add(new ScrollViewer { Content = outer, MaxHeight = 700 });
-        Grid.SetRow(_actionBar, 1); shell.Children.Add(_actionBar);
-        Content = new Border
-        {
-            Classes = { "dialog-shell" }, BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(12),
-            Child = shell
-        };
+        var body = new StackPanel { Spacing = 12, Children = { Fields, _extraContent } };
+        shell.Children.Add(new ScrollViewer { Content = new Border { Padding = new Thickness(24, 12, 24, 8), Child = body }, MaxHeight = 680 });
+        Grid.SetRow(_actionBar, 1);
+        shell.Children.Add(_actionBar);
+        Content = shell;
     }
+
+    /// <summary>Adds any control as its own row of the form.</summary>
+    public T Add<T>(T content) where T : Control
+    {
+        // AtomUI FormItem requires its Content to implement IFormItemAware; layout containers
+        // (StackPanel, ScrollViewer) go into _extraContent below the form, preserving order once started.
+        if (content is IFormItemAware && _extraContent.Children.Count == 0)
+        {
+            Fields.Items.Add(new FormItem { Content = content });
+        }
+        else
+        {
+            _extraContent.Children.Add(content);
+        }
+        return content;
+    }
+
+    /// <summary>A labelled text field; <paramref name="multiline" /> gives a growing <see cref="TextArea" />.</summary>
     public TextBox Text(string label, string? value = null, string? hint = null, bool multiline = false)
     {
-        var panel = new StackPanel { Spacing = 6 };
-        panel.Children.Add(new TextBlock { Text = label });
-        var input = new TextBox { Text = value ?? "", PlaceholderText = hint, AcceptsReturn = multiline,
-            MinHeight = multiline ? 76 : 34, TextWrapping = multiline ? TextWrapping.Wrap : TextWrapping.NoWrap };
-        panel.Children.Add(input); Fields.Children.Add(panel); return input;
+        TextBox input = multiline
+            ? new TextArea { Text = value ?? "", PlaceholderText = hint, MinLines = 3, MaxLines = 8, IsAutoSize = true }
+            : new LineEdit { Text = value ?? "", PlaceholderText = hint };
+        Fields.Items.Add(new FormItem { LabelText = label, Content = input });
+        return input;
     }
-    public ComboBox Select(string label, IEnumerable<string> items, int index = 0)
+
+    public ChoiceField Select(string label, IEnumerable<string> items, int index = 0)
     {
-        var input = new ComboBox { ItemsSource = items.ToArray(), SelectedIndex = index, HorizontalAlignment = HorizontalAlignment.Stretch };
-        Fields.Children.Add(new TextBlock { Text = label }); Fields.Children.Add(input); return input;
+        var field = new ChoiceField(items, index);
+        Fields.Items.Add(new FormItem { LabelText = label, Content = field.Control });
+        return field;
     }
-    public CheckBox Check(string label, bool value)
-    { var input = new CheckBox { Content = label, IsChecked = value }; Fields.Children.Add(input); return input; }
-    public void Note(string text) => Fields.Children.Add(new TextBlock { Text = text, TextWrapping = TextWrapping.Wrap, Foreground = Brushes.Gray, FontSize = 12 });
-    public void Actions(Func<Task> save, string label = "保存", Func<Task>? reset = null)
+
+    public CheckBox Check(string label, bool value) => Add(new CheckBox { Content = label, IsChecked = value });
+
+    public void Note(string text) => Add(new TextBlock { Text = text, TextWrapping = TextWrapping.Wrap, Classes = { "secondary", "status" } });
+
+    public void Actions(Func<Task> save, string? label = null, Func<Task>? reset = null)
     {
         _actions.Children.Clear();
         if (reset is not null)
         {
-            var resetButton = new Button { Content = "重置", Classes = { "flat" }, HorizontalContentAlignment = HorizontalAlignment.Center,
-                Padding = new Thickness(16, 6) };
-            resetButton.Click += async (_, _) => { resetButton.IsEnabled = false; try { await reset(); _error.Text = ""; _error.IsVisible = false; } catch (Exception ex) { _error.Text = ex.Message; _error.IsVisible = true; } finally { resetButton.IsEnabled = true; } };
+            var resetButton = new Button { Content = Localization.Strings.T("Dialog.Reset") };
+            resetButton.Click += async (_, _) =>
+            {
+                resetButton.IsEnabled = false;
+                try
+                {
+                    await reset();
+                    _error.IsVisible = false;
+                }
+                catch (Exception ex)
+                {
+                    ShowError(ex);
+                }
+                finally
+                {
+                    resetButton.IsEnabled = true;
+                }
+            };
             _actions.Children.Add(resetButton);
         }
-        var cancel = new Button { Content = "取消", Classes = { "flat" }, HorizontalAlignment = HorizontalAlignment.Right,
-            HorizontalContentAlignment = HorizontalAlignment.Center, Padding = new Thickness(16, 6) };
+        var cancel = new Button { Content = Localization.Strings.T("Dialog.Cancel") };
         cancel.Click += (_, _) => Close(false);
-        var ok = new Button { Content = label, Classes = { "accent" }, HorizontalAlignment = HorizontalAlignment.Right, IsDefault = true };
-        ok.Click += async (_, _) => { ok.IsEnabled = false; try { await save(); Close(true); } catch(Exception ex) { _error.Text = ex.Message; _error.IsVisible = true; } finally { ok.IsEnabled = true; } };
-        _actions.Children.Add(cancel); _actions.Children.Add(ok);
+        var ok = new Button { Content = label ?? Localization.Strings.T("Dialog.Save"), ButtonType = ButtonType.Primary, IsDefault = true };
+        ok.Click += async (_, _) =>
+        {
+            ok.IsLoading = true;
+            try
+            {
+                await save();
+                Close(true);
+            }
+            catch (Exception ex)
+            {
+                ShowError(ex);
+            }
+            finally
+            {
+                ok.IsLoading = false;
+            }
+        };
+        _actions.Children.Add(cancel);
+        _actions.Children.Add(ok);
         _actionBar.IsVisible = true;
     }
+
+    private void ShowError(Exception ex)
+    {
+        _error.Message = ex.Message;
+        _error.IsVisible = true;
+    }
+
     public static Dictionary<string,string> ParseEnvironment(string? text)
     {
         var env = new Dictionary<string,string>(StringComparer.OrdinalIgnoreCase);
         foreach (var raw in (text ?? "").Split('\n', StringSplitOptions.RemoveEmptyEntries))
         {
             var line = raw.Trim(); if (line.StartsWith('#') || line.Length == 0) { continue; }
-            var split = line.IndexOf('='); if (split <= 0) { throw new ArgumentException("环境变量请按每行 KEY=VALUE 填写。"); }
+            var split = line.IndexOf('='); if (split <= 0) { throw new ArgumentException(Localization.Strings.T("Dialog.EnvFormatErr")); }
             env[line[..split].Trim()] = line[(split+1)..];
         }
         return env;
@@ -123,4 +180,31 @@ internal sealed class FormDialog : Window
         if (string.IsNullOrWhiteSpace(value)) { return []; }
         return System.Text.Json.JsonSerializer.Deserialize(value, DesktopJsonContext.Instance.ListString) ?? [];
     }
+}
+
+/// <summary>
+/// A single-choice <see cref="AtomUI.Desktop.Controls.Select" /> over a fixed list of labels, addressed by index the
+/// way the settings code stores its choices.
+/// </summary>
+internal sealed class ChoiceField
+{
+    private readonly SelectOption[] _options;
+
+    public ChoiceField(IEnumerable<string> labels, int index)
+    {
+        _options = labels.Select(label => new SelectOption { Header = label }).ToArray();
+        Control = new AtomUI.Desktop.Controls.Select { OptionsSource = _options, HorizontalAlignment = HorizontalAlignment.Stretch };
+        SelectedIndex = index;
+        Control.SelectionChanged += (_, _) => SelectionChanged?.Invoke(this, EventArgs.Empty);
+    }
+
+    public AtomUI.Desktop.Controls.Select Control { get; }
+
+    public int SelectedIndex
+    {
+        get => Control.SelectedOption is SelectOption option ? Array.IndexOf(_options, option) : -1;
+        set => Control.SelectedOption = value >= 0 && value < _options.Length ? _options[value] : null;
+    }
+
+    public event EventHandler? SelectionChanged;
 }

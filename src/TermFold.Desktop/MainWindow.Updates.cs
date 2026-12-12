@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Text.Json;
+using AtomUI.Desktop.Controls;
 using Avalonia.Controls;
 using Avalonia.Interactivity;
 using Avalonia.Threading;
@@ -55,24 +56,28 @@ public sealed partial class MainWindow
         switch (_updates.Stage)
         {
             case UpdateStage.Available:
-                chip.Content = $"更新 {version}"; chip.Classes.Add("ready");
-                ToolTip.SetTip(chip, $"发现 TermFold {version}，点击下载（{UpdateDownloadWindow.Size(_updates.State.Size)}）");
+                chip.Content = Localization.Strings.F("Updates.ChipAvailable", version ?? ""); chip.ButtonType = ButtonType.Primary;
+                ToolTip.SetTip(chip, Localization.Strings.F("Updates.ChipAvailableTip", version ?? "", UpdateDownloadWindow.Size(_updates.State.Size)));
                 break;
             case UpdateStage.Downloading:
                 var percent = (_updates.Progress?.Fraction ?? 0) * 100;
-                chip.Content = $"更新 {percent:0}%"; chip.Classes.Remove("ready");
-                ToolTip.SetTip(chip, "正在下载更新，点击查看进度");
+                chip.Content = Localization.Strings.F("Updates.ChipDownloading", percent); chip.ButtonType = ButtonType.Link;
+                ToolTip.SetTip(chip, Localization.Strings.T("Updates.ChipDownloadingTip"));
                 break;
             case UpdateStage.Ready:
-                chip.Content = $"⤓ {version} 可安装"; chip.Classes.Add("ready");
-                ToolTip.SetTip(chip, $"TermFold {version} 已下载并校验，点击安装");
+                chip.Content = Localization.Strings.F("Updates.ChipReady", version ?? ""); chip.ButtonType = ButtonType.Primary;
+                ToolTip.SetTip(chip, Localization.Strings.F("Updates.ChipReadyTip", version ?? ""));
                 break;
             case UpdateStage.Failed:
-                chip.Content = "更新失败"; chip.Classes.Remove("ready");
-                ToolTip.SetTip(chip, _updates.Error ?? "更新失败，点击重试");
+                chip.Content = Localization.Strings.T("Updates.ChipFailed"); chip.ButtonType = ButtonType.Link; chip.IsDanger = true;
+                ToolTip.SetTip(chip, _updates.Error ?? Localization.Strings.T("Updates.ChipFailedTip"));
                 break;
             default:
                 chip.IsVisible = false; return;
+        }
+        if (_updates.Stage != UpdateStage.Failed)
+        {
+            chip.IsDanger = false;
         }
         chip.IsVisible = true;
     }
@@ -92,7 +97,7 @@ public sealed partial class MainWindow
                 break;
             case UpdateStage.Failed:
                 if (_updates.State.Version is not null && _updates.State.HasVerifiedPayload(AppVersion.Current)) await OfferInstallAsync();
-                else if (await ConfirmAsync("更新失败", (_updates.Error ?? "下载未完成。") + "\n\n重新下载？")) BeginDownload();
+                else if (await ConfirmAsync(Localization.Strings.T("Updates.ChipFailed"), Localization.Strings.F("Updates.RetryPrompt", _updates.Error ?? Localization.Strings.T("Updates.DownloadIncomplete")))) BeginDownload();
                 break;
         }
     });
@@ -111,8 +116,8 @@ public sealed partial class MainWindow
             var stage = await _updates.CheckAsync(manual: !startup);
             if (!startup)
             {
-                if (stage == UpdateStage.Idle) await ConfirmAsync("版本与更新", "当前通道暂无可用更新。当前版本：" + AppVersion.Current);
-                else if (stage == UpdateStage.Failed) await ConfirmAsync("版本与更新", "检查更新失败：" + (_updates.Error ?? "未知错误"));
+                if (stage == UpdateStage.Idle) await ConfirmAsync(Localization.Strings.T("Updates.VersionTitle"), Localization.Strings.F("Updates.NoUpdates", AppVersion.Current));
+                else if (stage == UpdateStage.Failed) await ConfirmAsync(Localization.Strings.T("Updates.VersionTitle"), Localization.Strings.F("Updates.CheckFailed", _updates.Error ?? Localization.Strings.T("Updates.UnknownError")));
                 else if (stage == UpdateStage.Available) await ShowUpdatePromptAsync();
                 return;
             }
@@ -130,13 +135,13 @@ public sealed partial class MainWindow
     private async Task ShowUpdatePromptAsync()
     {
         if (_updates.State.Version is not { } version) return;
-        var dialog = new FormDialog("发现新版本");
+        var dialog = new FormDialog(Localization.Strings.T("Updates.AvailableTitle"));
         dialog.Note($"TermFold {version}（{_updates.State.Channel}）");
-        dialog.Note($"{UpdateDownloadWindow.Size(_updates.State.Size)} · 下载后可立即安装，也可以稍后从状态栏安装。");
-        var skip = new Button { Content = "跳过此版本", Classes = { "flat" }, HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Left };
+        dialog.Note(Localization.Strings.F("Updates.DownloadHintNote", UpdateDownloadWindow.Size(_updates.State.Size)));
+        var skip = new Button { Content = Localization.Strings.T("Updates.Skip"), HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Left };
         skip.Click += (_, _) => { _updates.Skip(); dialog.Close(false); };
-        dialog.Fields.Children.Add(skip);
-        dialog.Actions(() => Task.CompletedTask, "下载");
+        dialog.Add(skip);
+        dialog.Actions(() => Task.CompletedTask, Localization.Strings.T("Updates.DownloadBtn"));
         // Download only after the dialog is gone: a non-modal window opened from a modal one stays behind it.
         if (await dialog.ShowDialog<bool>(this)) BeginDownload();
     }
@@ -155,7 +160,7 @@ public sealed partial class MainWindow
         HideDownloadWindow();
         UpdateUpdateChip();
         if (_updates.State.Version is not { } version) return;
-        Notice($"TermFold {version} 已下载并通过校验。", "立即安装", OfferInstallAsync);
+        Notice(Localization.Strings.F("Updates.VerifiedNotice", version), Localization.Strings.T("Updates.InstallBtn"), OfferInstallAsync);
     }
 
     private void ShowDownloadWindow()
@@ -180,19 +185,19 @@ public sealed partial class MainWindow
         if (!_updates.State.HasVerifiedPayload(AppVersion.Current)) { BeginDownload(); return; }
         var version = _updates.State.Version!;
         var running = _sessions.Count(session => session.State == "running");
-        var dialog = new FormDialog("安装更新");
-        dialog.Note($"TermFold {version} 已下载并校验。安装会退出当前工作台，完成后自动打开新版本。");
+        var dialog = new FormDialog(Localization.Strings.T("Updates.InstallConfirmTitle"));
+        dialog.Note(Localization.Strings.F("Updates.InstallConfirmNote", version));
         dialog.Note(running > 0
-            ? $"当前有 {running} 个运行中的终端，安装会先结束它们；布局、工作区与标题都会保留，重新打开后可以一键重启。"
-            : "当前没有运行中的终端。");
-        var later = new Button { Content = "稍后安装", Classes = { "flat" }, HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Left };
+            ? Localization.Strings.F("Updates.InstallRunningNote", running)
+            : Localization.Strings.T("Updates.InstallIdleNote"));
+        var later = new Button { Content = Localization.Strings.T("Updates.Later"), HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Left };
         later.Click += (_, _) => dialog.Close(false);
-        var skip = new Button { Content = "跳过此版本", Classes = { "flat" }, HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Left };
+        var skip = new Button { Content = Localization.Strings.T("Updates.Skip"), HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Left };
         skip.Click += (_, _) => { _updates.Skip(); dialog.Close(false); };
         var row = new StackPanel { Orientation = Avalonia.Layout.Orientation.Horizontal, Spacing = 10 };
         row.Children.Add(later); row.Children.Add(skip);
-        dialog.Fields.Children.Add(row);
-        dialog.Actions(() => Task.CompletedTask, "立即安装");
+        dialog.Add(row);
+        dialog.Actions(() => Task.CompletedTask, Localization.Strings.T("Updates.InstallBtn"));
         // Install after the dialog is closed, so no modal window is alive while the app exits.
         if (await dialog.ShowDialog<bool>(this)) await InstallAsync();
     }
@@ -203,14 +208,14 @@ public sealed partial class MainWindow
         // Outside Windows the payload is a system package; hand it to the OS and let the user finish.
         if (!OperatingSystem.IsWindows() && _updates.State.Kind != "zip")
         {
-            if (_updates.State.Path is not { } package) throw new FileNotFoundException("更新包不存在，请重新下载。");
+            if (_updates.State.Path is not { } package) throw new FileNotFoundException(Localization.Strings.T("Updates.PackageMissing"));
             Process.Start(new ProcessStartInfo(package) { UseShellExecute = true });
             _quitting = true;
             await ShutdownHostForUpdateAsync();
             Close();
             return;
         }
-        Notice("正在准备安装，完成后会自动重新打开 TermFold…");
+        Notice(Localization.Strings.T("Updates.PreparingInstall"));
         var prepared = await PrepareInstallAsync();
         Process.Start(new ProcessStartInfo(prepared.RunnerPath)
         {
@@ -230,10 +235,10 @@ public sealed partial class MainWindow
     /// </summary>
     internal async Task<PreparedUpdate> PrepareInstallAsync(bool dryRun = false)
     {
-        var version = _updates.State.Version ?? throw new InvalidOperationException("没有可安装的更新。");
+        var version = _updates.State.Version ?? throw new InvalidOperationException(Localization.Strings.T("Updates.NoInstallable"));
         var kind = _updates.State.Kind ?? "zip";
         var payload = _updates.State.Path;
-        if (kind == "zip" && (payload is null || !File.Exists(payload))) throw new FileNotFoundException("更新包不存在，请重新下载。");
+        if (kind == "zip" && (payload is null || !File.Exists(payload))) throw new FileNotFoundException(Localization.Strings.T("Updates.PackageMissing"));
         var workRoot = Path.Combine(UpdatesRoot, $"install-{version}-{Guid.NewGuid().ToString("N")[..8]}");
         var runnerDirectory = Path.Combine(workRoot, "runner");
         Directory.CreateDirectory(runnerDirectory);
@@ -279,26 +284,26 @@ public sealed partial class MainWindow
     private async void UpdatesClick(object? sender, RoutedEventArgs e) => await Guard(async () =>
     {
         var settings = UpdateSettings.Load();
-        var dialog = new FormDialog("版本与更新");
-        dialog.Note($"当前版本：{AppVersion.Current}");
-        var channel = dialog.Select("更新通道", new[] { "稳定版 stable", "预览版 preview" }, settings.Channel == "preview" ? 1 : 0);
-        var startup = dialog.Check("启动时检查更新", settings.CheckOnStartup);
-        var auto = dialog.Check("发现更新后自动下载（可在状态栏查看进度）", settings.AutoDownload);
-        dialog.Note("stable 接收正式版；preview 接收预览版。切换通道不会降级。安装包始终先做 SHA256 校验，安装前会自动关闭后台并退出工作台，完成后自动打开新版本。");
-        var check = new Button { Content = "保存设置并检查更新…", Classes = { "flat" }, HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Left };
+        var dialog = new FormDialog(Localization.Strings.T("Updates.VersionTitle"));
+        dialog.Note(Localization.Strings.F("Updates.CurrentVerNote", AppVersion.Current));
+        var channel = dialog.Select(Localization.Strings.T("Updates.ChannelLabel"), new[] { Localization.Strings.T("Updates.ChannelStable"), Localization.Strings.T("Updates.ChannelPreview") }, settings.Channel == "preview" ? 1 : 0);
+        var startup = dialog.Check(Localization.Strings.T("Updates.CheckOnStartup"), settings.CheckOnStartup);
+        var auto = dialog.Check(Localization.Strings.T("Updates.AutoDownload"), settings.AutoDownload);
+        dialog.Note(Localization.Strings.T("Updates.ChannelNote"));
+        var check = new Button { Content = Localization.Strings.T("Updates.CheckNow"), HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Left };
         check.Click += async (_, _) => await Guard(async () =>
         {
             Apply(channel, startup, auto);
             dialog.Close(true); await CheckForUpdatesAsync(false);
         });
-        var installNow = new Button { Content = "安装已下载的更新", Classes = { "flat" }, HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Left, IsVisible = _updates.Stage == UpdateStage.Ready };
+        var installNow = new Button { Content = Localization.Strings.T("Updates.InstallNow"), HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Left, IsVisible = _updates.Stage == UpdateStage.Ready };
         installNow.Click += async (_, _) => { dialog.Close(true); await OfferInstallAsync(); };
-        dialog.Fields.Children.Add(installNow);
-        dialog.Fields.Children.Add(check);
+        dialog.Add(installNow);
+        dialog.Add(check);
         dialog.Actions(() => { Apply(channel, startup, auto); return Task.CompletedTask; });
         await dialog.ShowDialog<bool>(this);
 
-        void Apply(ComboBox channelBox, CheckBox startupBox, CheckBox autoBox)
+        void Apply(ChoiceField channelBox, CheckBox startupBox, CheckBox autoBox)
         {
             settings.Channel = channelBox.SelectedIndex == 1 ? "preview" : "stable";
             settings.CheckOnStartup = startupBox.IsChecked == true;
