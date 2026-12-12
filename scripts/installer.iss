@@ -36,15 +36,16 @@ ArchitecturesInstallIn64BitMode=arm64
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 #endif
-; Match the languages the app itself ships (Localization.Strings: zh-CN, zh-TW, en-US). Chinese
-; Simplified is bundled with Inno Setup 6.5.0+; Traditional is taken from jrsoftware's official
-; translation set because the released compiler does not ship it yet (see scripts/languages/).
+; Wizard languages: English and Simplified Chinese, both shipped with the compiler (Simplified needs
+; Inno Setup 6.5.0+). Traditional Chinese is deliberately absent - jrsoftware publishes that
+; translation for an unreleased compiler only, so the released 6.7.x rejects its message set and
+; packaging fails. The app UI itself still offers zh-TW (Localization.Strings).
 ; With more than one language the wizard opens on a language picker; the uninstaller reuses the choice.
 LanguageDetectionMethod=uilanguage
 [Languages]
 Name: "english"; MessagesFile: "compiler:Default.isl"
 Name: "chinesesimplified"; MessagesFile: "compiler:Languages\ChineseSimplified.isl"
-Name: "chinesetraditional"; MessagesFile: "languages\ChineseTraditional.isl"
+
 [CustomMessages]
 ; English is the fallback for any language without an override below.
 CreateDesktopIcon=Create a desktop shortcut
@@ -57,11 +58,6 @@ chinesesimplified.AddCliToPath=将 termfold 命令行工具加入当前用户 PA
 chinesesimplified.LaunchApp=启动 TermFold
 chinesesimplified.HostRunningConfirm=TermFold 仍有正在运行的终端会话。是否在更改安装前结束它们？会话信息会保留，正在运行的命令会被终止。
 chinesesimplified.HostStillRunning=请先关闭 TermFold 的终端会话，再继续安装。
-chinesetraditional.CreateDesktopIcon=建立桌面捷徑
-chinesetraditional.AddCliToPath=將 termfold 命令列工具加入目前使用者 PATH
-chinesetraditional.LaunchApp=啟動 TermFold
-chinesetraditional.HostRunningConfirm=TermFold 仍有執行中的終端機工作階段。是否在變更安裝前結束它們？工作階段資訊會保留，執行中的命令會被終止。
-chinesetraditional.HostStillRunning=請先關閉 TermFold 的終端機工作階段，再繼續安裝。
 [Files]
 Source: "{#PublishDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 [InstallDelete]
