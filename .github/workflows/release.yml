@@ -67,7 +67,11 @@ jobs:
         shell: pwsh
         run: |
           dotnet --info
-          dotnet build TermFold.slnx -c Release
+          # Restore with the target RID. The desktop publish drives the CLI and the session host through
+          # raw MSBuild tasks that never restore, so a RID-less restore only shows up as NETSDK1047 in the
+          # middle of packaging. Restoring per RID here turns that into a failure after ten seconds.
+          dotnet restore TermFold.slnx -r ${{ matrix.runtime }}
+          dotnet build TermFold.slnx -c Release --no-restore
       - name: Run data regression
         shell: pwsh
         run: dotnet run --project src/TermFold.Data/Verification/TermFold.Data.Verification.csproj -c Release

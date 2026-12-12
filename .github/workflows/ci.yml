@@ -36,7 +36,9 @@ jobs:
             [System.Management.Automation.Language.Parser]::ParseFile($_.FullName, [ref]$tokens, [ref]$errors) | Out-Null
             if ($errors.Count) { throw ($errors | Out-String) }
           }
-      - run: dotnet restore TermFold.slnx
+      # Restore for the matrix RID: the desktop publish reaches the CLI and the session host through raw
+      # MSBuild tasks that never restore, so a RID-less restore only surfaces as NETSDK1047 late.
+      - run: dotnet restore TermFold.slnx -r ${{ matrix.runtime }}
       - run: dotnet build TermFold.slnx -c Release --no-restore
       - name: Run data and session regression runners
         shell: pwsh
@@ -138,7 +140,8 @@ jobs:
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: 10.0.x
-      - run: dotnet restore TermFold.slnx
+      # The portable build that feeds every Linux package is linux-x64, so restore for that RID.
+      - run: dotnet restore TermFold.slnx -r linux-x64
       - run: dotnet build TermFold.slnx -c Release --no-restore
       - name: Run data verification
         env:
