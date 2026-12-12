@@ -51,14 +51,32 @@ jobs:
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          if (-not (Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe")) {
+          # The image ships Inno Setup already; only install when none of the known locations has it.
+          # Chocolatey leaves just a shim on PATH, so resolve the install directory and report what the
+          # compiler actually provides - a missing Chinese translation must not be guessed at here, the
+          # installer build step fails with the exact path when the wizard languages are unavailable.
+          $roots = @(
+            "${env:ProgramFiles(x86)}\Inno Setup 6",
+            "${env:ProgramFiles}\Inno Setup 6",
+            (Join-Path $env:LOCALAPPDATA 'Programs\Inno Setup 6')
+          )
+          $findIscc = { $roots | ForEach-Object { Join-Path $_ 'ISCC.exe' } | Where-Object { Test-Path $_ } | Select-Object -First 1 }
+          $iscc = & $findIscc
+          if (-not $iscc) {
             choco install innosetup --yes --no-progress
             if ($LASTEXITCODE -ne 0) { throw 'Inno Setup installation failed.' }
+            $iscc = & $findIscc
           }
-          # The wizard ships English / 简体中文 / 繁體中文 and takes the Simplified file from the compiler
-          # (bundled since 6.5.0). Fail here instead of inside a 90-second LZMA2 compression run.
-          $chinese = "${env:ProgramFiles(x86)}\Inno Setup 6\Languages\ChineseSimplified.isl"
-          if (-not (Test-Path $chinese)) { throw "Inno Setup 6.5.0 or newer is required; $chinese is missing." }
+          if (-not $iscc) {
+            $shim = Get-Command ISCC.exe -ErrorAction SilentlyContinue
+            if (-not $shim) { throw "ISCC.exe not found in: $($roots -join '; ') or on PATH." }
+            $iscc = $shim.Source
+          }
+          $dir = Split-Path $iscc -Parent
+          "ISCC: $iscc"
+          "Install directory: $dir"
+          Get-ChildItem (Join-Path $dir 'Languages') -Filter '*.isl' -ErrorAction SilentlyContinue |
+            ForEach-Object { "language file: $($_.Name)" }
       - name: Install Linux packaging tools
         if: runner.os == 'Linux'
         shell: bash

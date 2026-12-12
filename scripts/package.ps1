@@ -29,21 +29,29 @@ if ($Runtime.StartsWith('win-')) {
   $zipPath = Join-Path $dist "TermFold-$Version-$Runtime.zip"
   if (Test-Path $zipPath) { Remove-Item $zipPath -Force }
   Compress-Archive -Path (Join-Path $publish '*') -DestinationPath $zipPath -CompressionLevel Optimal
-  $iscc = Get-Command ISCC.exe -ErrorAction SilentlyContinue
-  # winget and the Inno Setup installer itself default to a per-user directory on accounts without
-  # admin rights, so the machine-wide path alone is not enough to find the compiler.
-  $candidates = @(
-    $InnoCompiler,
-    $iscc.Source,
-    "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe",
-    "${env:ProgramFiles}\Inno Setup 6\ISCC.exe",
-    (Join-Path $env:LOCALAPPDATA 'Programs\Inno Setup 6\ISCC.exe')
-  ) | Where-Object { $_ }
-  $compiler = $candidates | Where-Object { Test-Path $_ } | Select-Object -First 1
-  if (-not $compiler) { throw "Install Inno Setup 6 or pass -InnoCompiler. Looked for ISCC.exe in: $($candidates -join '; ')" }
+  # Inno Setup lands in a per-user directory for winget and non-admin installs, and Chocolatey (the CI
+  # job) puts only a shim on PATH - so search the install directories first and treat PATH as a fallback.
+  $innoDirs = @(
+    $(if ($InnoCompiler) { Split-Path $InnoCompiler -Parent }),
+    "${env:ProgramFiles(x86)}\Inno Setup 6",
+    "${env:ProgramFiles}\Inno Setup 6",
+    (Join-Path $env:LOCALAPPDATA 'Programs\Inno Setup 6')
+  ) | Where-Object { $_ -and (Test-Path $_) }
+  $compiler = $null
+  foreach ($dir in $innoDirs) {
+    $candidate = Join-Path $dir 'ISCC.exe'
+    if (Test-Path $candidate) { $compiler = $candidate; break }
+  }
+  if (-not $compiler) {
+    $iscc = Get-Command ISCC.exe -ErrorAction SilentlyContinue
+    if ($iscc) { $compiler = $iscc.Source }
+  }
+  if (-not $compiler) { throw "Install Inno Setup 6 or pass -InnoCompiler. Looked in: $($innoDirs -join '; ') and on PATH." }
   # installer.iss localizes the wizard; the Simplified Chinese file comes with the compiler (6.5.0+).
-  $chineseMessages = Join-Path (Split-Path $compiler -Parent) 'Languages\ChineseSimplified.isl'
-  if (-not (Test-Path $chineseMessages)) { throw "Inno Setup 6.5.0 or newer is required for the Chinese installer UI; missing $chineseMessages." }
+  $chineseMessages = @($innoDirs | ForEach-Object { Join-Path $_ 'Languages\ChineseSimplified.isl' }) +
+    @(Join-Path (Split-Path $compiler -Parent) 'Languages\ChineseSimplified.isl') |
+    Where-Object { Test-Path $_ } | Select-Object -First 1
+  if (-not $chineseMessages) { throw "Inno Setup 6.5.0 or newer is required for the Chinese installer UI; no Languages\ChineseSimplified.isl under $($innoDirs -join '; ') or next to $compiler." }
   & $compiler "/DAppVersion=$Version" "/DPublishDir=$publish" "/DOutputDir=$dist" "/DRuntime=$Runtime" "$PSScriptRoot/installer.iss"
   if ($LASTEXITCODE -ne 0) { throw 'Inno Setup failed.' }
 } elseif ($Runtime.StartsWith('linux-')) {
