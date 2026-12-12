@@ -47,11 +47,10 @@ if ($Runtime.StartsWith('win-')) {
     if ($iscc) { $compiler = $iscc.Source }
   }
   if (-not $compiler) { throw "Install Inno Setup 6 or pass -InnoCompiler. Looked in: $($innoDirs -join '; ') and on PATH." }
-  # installer.iss localizes the wizard; the Simplified Chinese file comes with the compiler (6.5.0+).
-  $chineseMessages = @($innoDirs | ForEach-Object { Join-Path $_ 'Languages\ChineseSimplified.isl' }) +
-    @(Join-Path (Split-Path $compiler -Parent) 'Languages\ChineseSimplified.isl') |
-    Where-Object { Test-Path $_ } | Select-Object -First 1
-  if (-not $chineseMessages) { throw "Inno Setup 6.5.0 or newer is required for the Chinese installer UI; no Languages\ChineseSimplified.isl under $($innoDirs -join '; ') or next to $compiler." }
+  # installer.iss pulls its Simplified Chinese messages from scripts/languages: no released compiler
+  # ships them - a clean Inno Setup 6.7.4 install has 29 language files and none of them is Chinese.
+  $chineseMessages = Join-Path $PSScriptRoot 'languages\ChineseSimplified.isl'
+  if (-not (Test-Path $chineseMessages)) { throw "The installer needs its vendored translation: $chineseMessages is missing." }
   & $compiler "/DAppVersion=$Version" "/DPublishDir=$publish" "/DOutputDir=$dist" "/DRuntime=$Runtime" "$PSScriptRoot/installer.iss"
   if ($LASTEXITCODE -ne 0) { throw 'Inno Setup failed.' }
 } elseif ($Runtime.StartsWith('linux-')) {

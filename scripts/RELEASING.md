@@ -17,7 +17,7 @@
 
 最终包统一输出到 `artifacts/releases/<version>/packages/`，不再写入旧的 `artifacts/packages/`。`create-channel-manifest.ps1` 默认读取同一版本目录；GitHub Actions 上传、下载、生成清单和发布步骤均遵循该路径。完整目录约定及每版内容见 [版本规划](../docs/roadmap.md)。
 
-Windows 安装器向导提供英语与简体中文（`en`、`zh-CN`），按系统 UI 语言预选并可在首屏切换，卸载程序沿用安装时选择的语言；两种语言都取自 Inno Setup 自带翻译（简体需要 6.5.0+）。繁体中文暂不提供：jrsoftware 的繁体翻译只存在于未发布的编译器源码里，已发布的 6.7.x 会因消息集不匹配而拒绝编译，所以安装向导暂缺 `zh-TW`（应用界面本身仍完整支持繁中）。`package.ps1` 会依次尝试 `-InnoCompiler`、`Program Files (x86)`、`Program Files` 与 winget 的每用户安装路径（`%LOCALAPPDATA%\Programs\Inno Setup 6`），最后才退回 PATH 上的 choco shim；本地无管理员权限安装 Inno Setup 时也能直接打包。
+Windows 安装器向导提供英语与简体中文（`en`、`zh-CN`），按系统 UI 语言预选并可在首屏切换，卸载程序沿用安装时选择的语言；英语取自 Inno Setup 自带 `Default.isl`，简体中文因发布的编译器并不内置（干净的 6.7.4 安装里 29 个语言文件没有任何中文）而放在 `scripts/languages/`，来源与刷新方式见该目录 README，发布工作流把编译器固定为 6.7.4。繁体中文暂不提供：jrsoftware 的繁体翻译只存在于未发布的编译器源码里，已发布的 6.7.x 会因消息集不匹配而拒绝编译，所以安装向导暂缺 `zh-TW`（应用界面本身仍完整支持繁中）。`package.ps1` 会依次尝试 `-InnoCompiler`、`Program Files (x86)`、`Program Files` 与 winget 的每用户安装路径（`%LOCALAPPDATA%\Programs\Inno Setup 6`），最后才退回 PATH 上的 choco shim；本地无管理员权限安装 Inno Setup 时也能直接打包。
 
 当前源码版本为 `0.1.0-preview.8`，打包输出到 `artifacts/releases/0.1.0-preview.8/packages/`；`0.1.0-preview.7` 及更早的交付保留。不要用 `final`、`refresh`、`r2/r3` 代替版本号。
 

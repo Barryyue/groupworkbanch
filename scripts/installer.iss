@@ -36,15 +36,16 @@ ArchitecturesInstallIn64BitMode=arm64
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 #endif
-; Wizard languages: English and Simplified Chinese, both shipped with the compiler (Simplified needs
-; Inno Setup 6.5.0+). Traditional Chinese is deliberately absent - jrsoftware publishes that
-; translation for an unreleased compiler only, so the released 6.7.x rejects its message set and
-; packaging fails. The app UI itself still offers zh-TW (Localization.Strings).
+; Wizard languages: English (bundled with the compiler) plus Simplified Chinese, vendored under
+; scripts/languages because the released compiler does not ship it - a clean Inno Setup 6.7.4
+; install has 29 language files and none of them is Chinese. Traditional Chinese is deliberately absent
+; because jrsoftware publishes that translation for an unreleased compiler only, so 6.7.x rejects
+; its message set, so packaging would fail. The app UI itself still offers zh-TW (Localization.Strings).
 ; With more than one language the wizard opens on a language picker; the uninstaller reuses the choice.
 LanguageDetectionMethod=uilanguage
 [Languages]
 Name: "english"; MessagesFile: "compiler:Default.isl"
-Name: "chinesesimplified"; MessagesFile: "compiler:Languages\ChineseSimplified.isl"
+Name: "chinesesimplified"; MessagesFile: "languages\ChineseSimplified.isl"
 
 [CustomMessages]
 ; English is the fallback for any language without an override below.
