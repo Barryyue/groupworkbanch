@@ -14,58 +14,90 @@ public sealed partial class MainWindow
     private async void SettingsClick(object? s,RoutedEventArgs e) => await Guard(async () => await CreateSettingsDialog().ShowDialog<bool>(this));
     private FormDialog CreateSettingsDialog()
     {
-        var d = new FormDialog(Localization.Strings.T("Settings.Title"));
-        var language = d.Select(Localization.Strings.T("Settings.Language"), Localization.Strings.DisplayLabels(), Localization.Strings.IndexOf(_settings.Language));
-        var colorTheme = d.Select(Localization.Strings.T("Settings.ColorTheme"), ColorThemes.Ids.Select(ColorThemes.Name), ColorThemes.IndexOf(_settings.ColorTheme));
-        var theme = d.Select(Localization.Strings.T("Settings.Appearance"),new[]{Localization.Strings.T("Settings.Dark"),Localization.Strings.T("Settings.Light")},_settings.Theme == "light" ? 1 : 0);
-        d.Note(Localization.Strings.T("Settings.ThemeNote"));
+        var d = new FormDialog(Localization.Strings.T("Settings.Title"), 620);
+        var appearanceTab = d.AddTab(Localization.Strings.T("Settings.Tab.Appearance"));
+        var terminalTab = d.AddTab(Localization.Strings.T("Settings.Tab.Terminal"));
+        var sessionTab = d.AddTab(Localization.Strings.T("Settings.Tab.Session"));
+        var toolsTab = d.AddTab(Localization.Strings.T("Settings.Tab.Tools"));
+
+        // Appearance & Language
+        var language = appearanceTab.Select(Localization.Strings.T("Settings.Language"), Localization.Strings.DisplayLabels(), Localization.Strings.IndexOf(_settings.Language));
+        var colorTheme = appearanceTab.Select(Localization.Strings.T("Settings.ColorTheme"), ColorThemes.Ids.Select(ColorThemes.Name), ColorThemes.IndexOf(_settings.ColorTheme));
+        var theme = appearanceTab.Select(Localization.Strings.T("Settings.Appearance"), new[] { Localization.Strings.T("Settings.Dark"), Localization.Strings.T("Settings.Light") }, _settings.Theme == "light" ? 1 : 0);
+        appearanceTab.Note(Localization.Strings.T("Settings.ThemeNote"));
+        var terminalOpacity = appearanceTab.Text(Localization.Strings.T("Settings.Opacity"), _settings.TerminalBackgroundOpacity.ToString(System.Globalization.CultureInfo.InvariantCulture), Localization.Strings.T("Settings.OpacityHint"));
+        var backdropModes = new[] { "acrylic", "mica", "blur", "transparent", "off" };
+        var backdrop = appearanceTab.Select(Localization.Strings.T("Settings.Backdrop"),
+            new[] { Localization.Strings.T("Settings.Backdrop.Acrylic"), Localization.Strings.T("Settings.Backdrop.Mica"), Localization.Strings.T("Settings.Backdrop.Blur"), Localization.Strings.T("Settings.Backdrop.Transparent"), Localization.Strings.T("Settings.Backdrop.Off") },
+            Math.Max(0, Array.IndexOf(backdropModes, _settings.BackdropMaterial)));
+        appearanceTab.Note(Localization.Strings.T("Settings.BackdropNote"));
+
+        // Terminal
         var shellChoices = OperatingSystem.IsWindows() ? new[] { "PowerShell", "cmd" } : new[] { "bash", "sh" };
         var storedShell = _settings.DefaultShell switch { "cmd" => "cmd", "bash" => "bash", "sh" => "sh", _ => OperatingSystem.IsWindows() ? "PowerShell" : "bash" };
         var shellIndex = Array.IndexOf(shellChoices, storedShell);
-        var shell = d.Select(Localization.Strings.T("Settings.DefaultShell"), shellChoices, shellIndex < 0 ? 0 : shellIndex);
-        var font = d.Text(Localization.Strings.T("Settings.FontFamily"),_settings.FontFamily);
-        var size = d.Text(Localization.Strings.T("Settings.FontSize"),_settings.FontSize.ToString(System.Globalization.CultureInfo.InvariantCulture));
-        var cursorBlink = d.Check(Localization.Strings.T("Settings.CursorBlink"), _settings.CursorBlink);
-        var terminalBackground = d.Text(Localization.Strings.T("Settings.TerminalBg"),_settings.TerminalBackground,Localization.Strings.T("Settings.TerminalBgHint"));
-        var terminalOpacity = d.Text(Localization.Strings.T("Settings.Opacity"),_settings.TerminalBackgroundOpacity.ToString(System.Globalization.CultureInfo.InvariantCulture),Localization.Strings.T("Settings.OpacityHint"));
-        var backdropModes = new[] { "acrylic", "mica", "blur", "transparent", "off" };
-        var backdrop = d.Select(Localization.Strings.T("Settings.Backdrop"),
-            new[] { Localization.Strings.T("Settings.Backdrop.Acrylic"), Localization.Strings.T("Settings.Backdrop.Mica"), Localization.Strings.T("Settings.Backdrop.Blur"), Localization.Strings.T("Settings.Backdrop.Transparent"), Localization.Strings.T("Settings.Backdrop.Off") },
-            Math.Max(0, Array.IndexOf(backdropModes, _settings.BackdropMaterial)));
-        d.Note(Localization.Strings.T("Settings.BackdropNote"));
-        var tray = d.Check(Localization.Strings.T("Settings.CloseToTray"),_settings.CloseToTray);
-        var exitModes = new[] { "graceful", "always", "never" };
-        var closeOnExit = d.Select(Localization.Strings.T("Settings.CloseOnExit"), new[] { Localization.Strings.T("Settings.CloseOnExit.Graceful"), Localization.Strings.T("Settings.CloseOnExit.Always"), Localization.Strings.T("Settings.CloseOnExit.Never") }, Math.Max(0, Array.IndexOf(exitModes, _settings.CloseOnExit)));
-        var restoreModes = new[] { "ask", "auto", "never" };
-        var restore = d.Select(Localization.Strings.T("Settings.RestoreOnRestart"), new[] { Localization.Strings.T("Settings.Restore.Ask"), Localization.Strings.T("Settings.Restore.Auto"), Localization.Strings.T("Settings.Restore.Never") }, Math.Max(0, Array.IndexOf(restoreModes, _settings.RestoreOnHostRestart)));
-        var confirmClose = d.Check(Localization.Strings.T("Settings.ConfirmClose"), _settings.ConfirmCloseRunningSessions);
-        var sidebarTerminals = d.Check(Localization.Strings.T("Settings.SidebarTerminals"), _settings.ShowSidebarTerminals);
-        var replay = d.Check(Localization.Strings.T("Settings.Replay"), _settings.ReplayEnabled);
-        var logging = d.Check(Localization.Strings.T("Settings.Logging"), _settings.LogEnabled);
-        var proxy = d.Text(Localization.Strings.T("Settings.Proxy"),_settings.GlobalProxy,"http://127.0.0.1:7890");
-        var env = d.Text(Localization.Strings.T("Settings.Env"),FormDialog.FormatEnvironment(_settings.GlobalEnvironment),Localization.Strings.T("Settings.EnvHint"),true);
-        d.Note(Localization.Strings.T("Settings.TerminalNote"));
-        d.Note(Localization.Strings.T("Settings.EnvNote"));
-        d.Note(Localization.Strings.T("Settings.ToolsSection"));
-        var toolsButton = new Button { Content = Localization.Strings.T("Settings.ToolsButton") };
-        toolsButton.Click += (_, _) => { d.Close(true); ToolsClick(this, new RoutedEventArgs()); };
-        var transferButton = new Button { Content = Localization.Strings.T("Settings.TransferButton") };
-        transferButton.Click += (_, _) => { d.Close(true); TransferClick(this, new RoutedEventArgs()); };
-        d.Add(toolsButton); d.Add(transferButton);
-        var shortcutsButton = new Button { Content = Localization.Strings.T("Settings.ShortcutsButton") };
+        var shell = terminalTab.Select(Localization.Strings.T("Settings.DefaultShell"), shellChoices, shellIndex < 0 ? 0 : shellIndex);
+        var font = terminalTab.Text(Localization.Strings.T("Settings.FontFamily"), _settings.FontFamily);
+        var size = terminalTab.Text(Localization.Strings.T("Settings.FontSize"), _settings.FontSize.ToString(System.Globalization.CultureInfo.InvariantCulture));
+        var cursorBlink = terminalTab.Check(Localization.Strings.T("Settings.CursorBlink"), _settings.CursorBlink);
+        var terminalBackground = terminalTab.Text(Localization.Strings.T("Settings.TerminalBg"), _settings.TerminalBackground, Localization.Strings.T("Settings.TerminalBgHint"));
+        var shortcutsButton = new Button { Content = Localization.Strings.T("Settings.ShortcutsButton"), HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Left };
         shortcutsButton.Click += (_, _) => { d.Close(true); ShortcutsClick(this, new RoutedEventArgs()); };
-        d.Add(shortcutsButton);
-        var dataButton = new Button { Content = Localization.Strings.T("Settings.DataDirButton") };
+        terminalTab.Add(shortcutsButton);
+        terminalTab.Note(Localization.Strings.T("Settings.TerminalNote"));
+        terminalTab.Note(Localization.Strings.T("Settings.WorkspaceShortcutsNote"));
+
+        // Session & Recovery
+        var tray = sessionTab.Check(Localization.Strings.T("Settings.CloseToTray"), _settings.CloseToTray);
+        var exitModes = new[] { "graceful", "always", "never" };
+        var closeOnExit = sessionTab.Select(Localization.Strings.T("Settings.CloseOnExit"), new[] { Localization.Strings.T("Settings.CloseOnExit.Graceful"), Localization.Strings.T("Settings.CloseOnExit.Always"), Localization.Strings.T("Settings.CloseOnExit.Never") }, Math.Max(0, Array.IndexOf(exitModes, _settings.CloseOnExit)));
+        var restoreModes = new[] { "ask", "auto", "never" };
+        var restore = sessionTab.Select(Localization.Strings.T("Settings.RestoreOnRestart"), new[] { Localization.Strings.T("Settings.Restore.Ask"), Localization.Strings.T("Settings.Restore.Auto"), Localization.Strings.T("Settings.Restore.Never") }, Math.Max(0, Array.IndexOf(restoreModes, _settings.RestoreOnHostRestart)));
+        var confirmClose = sessionTab.Check(Localization.Strings.T("Settings.ConfirmClose"), _settings.ConfirmCloseRunningSessions);
+        var sidebarTerminals = sessionTab.Check(Localization.Strings.T("Settings.SidebarTerminals"), _settings.ShowSidebarTerminals);
+        var replay = sessionTab.Check(Localization.Strings.T("Settings.Replay"), _settings.ReplayEnabled);
+        var logging = sessionTab.Check(Localization.Strings.T("Settings.Logging"), _settings.LogEnabled);
+        var proxy = sessionTab.Text(Localization.Strings.T("Settings.Proxy"), _settings.GlobalProxy, "http://127.0.0.1:7890");
+        var env = sessionTab.Text(Localization.Strings.T("Settings.Env"), FormDialog.FormatEnvironment(_settings.GlobalEnvironment), Localization.Strings.T("Settings.EnvHint"), true);
+        sessionTab.Note(Localization.Strings.T("Settings.EnvNote"));
+
+        // Tools & Updates
+        toolsTab.Note(Localization.Strings.T("Settings.ToolsSection"));
+        var toolsButton = new Button { Content = Localization.Strings.T("Settings.ToolsButton"), HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Left };
+        toolsButton.Click += (_, _) => { d.Close(true); ToolsClick(this, new RoutedEventArgs()); };
+        var transferButton = new Button { Content = Localization.Strings.T("Settings.TransferButton"), HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Left };
+        transferButton.Click += (_, _) => { d.Close(true); TransferClick(this, new RoutedEventArgs()); };
+        toolsTab.Add(toolsButton); toolsTab.Add(transferButton);
+        var dataButton = new Button { Content = Localization.Strings.T("Settings.DataDirButton"), HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Left };
         dataButton.Click += (_, _) =>
         {
-            var start = new System.Diagnostics.ProcessStartInfo(_store.DataDirectory) { UseShellExecute = true };
-            System.Diagnostics.Process.Start(start);
+            var start = new ProcessStartInfo(_store.DataDirectory) { UseShellExecute = true };
+            Process.Start(start);
         };
-        d.Add(dataButton);
-        var updatesButton = new Button { Content = Localization.Strings.T("Settings.UpdatesButton") };
+        toolsTab.Add(dataButton);
+        var cliDir = GetBundledCliDirectory();
+        var cliExe = cliDir is null ? null : Path.Combine(cliDir, OperatingSystem.IsWindows() ? "termfold.exe" : "termfold");
+        var cliAvailable = cliExe is not null && File.Exists(cliExe);
+        var cliRegistered = cliAvailable && IsCliOnUserPath(cliDir!);
+        var cliPathButton = new Button
+        {
+            Content = cliRegistered ? Localization.Strings.T("Settings.CliPathAdded") : Localization.Strings.T("Settings.AddCliToPath"),
+            HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Left,
+            IsEnabled = cliAvailable && !cliRegistered
+        };
+        cliPathButton.Click += (_, _) =>
+        {
+            if (cliDir is null || !File.Exists(cliExe)) return;
+            var message = RegisterCliOnUserPath(cliDir);
+            cliPathButton.Content = Localization.Strings.T("Settings.CliPathAdded");
+            cliPathButton.IsEnabled = false;
+            Notice(message);
+        };
+        toolsTab.Add(cliPathButton);
+        if (!cliAvailable) toolsTab.Note(Localization.Strings.T("Settings.CliPathMissing"));
+        var updatesButton = new Button { Content = Localization.Strings.T("Settings.UpdatesButton"), HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Left };
         updatesButton.Click += (_, _) => { d.Close(true); UpdatesClick(this, new RoutedEventArgs()); };
-        d.Add(updatesButton);
-        d.Note(Localization.Strings.T("Settings.WorkspaceShortcutsNote"));
+        toolsTab.Add(updatesButton);
         d.Actions(async () =>
         {
             if(!double.TryParse(size.Text,System.Globalization.NumberStyles.Float,System.Globalization.CultureInfo.InvariantCulture,out var value) || !double.IsFinite(value) || value < 9 || value > 32) { throw new ArgumentException(Localization.Strings.T("Settings.FontSizeErr")); }
@@ -93,7 +125,15 @@ public sealed partial class MainWindow
             updated.BackdropMaterial = backdropModes[Math.Clamp(backdrop.SelectedIndex, 0, backdropModes.Length - 1)];
             updated.LogEnabled = logging.IsChecked == true; updated.GlobalProxy = proxy.Text?.Trim() ?? "";
             updated.GlobalEnvironment = FormDialog.ParseEnvironment(env.Text);
-            _store.SaveSettings(updated); _settings = updated; Localization.Strings.SetLanguage(updated.Language); RefreshShortcuts(); await ApplyThemeAsync(); RenderNavigation(); _ = RefreshGitStatusAsync(force: true);
+            var themeChanged = !string.Equals(_settings.Theme, updated.Theme, StringComparison.OrdinalIgnoreCase)
+                || !string.Equals(_settings.ColorTheme, updated.ColorTheme, StringComparison.OrdinalIgnoreCase);
+            var languageChanged = !string.Equals(_settings.Language, updated.Language, StringComparison.OrdinalIgnoreCase);
+            _store.SaveSettings(updated); _settings = updated;
+            if (languageChanged) Localization.Strings.SetLanguage(updated.Language, Application.Current);
+            RefreshShortcuts();
+            if (themeChanged) _ = ApplyThemeAsync();
+            else { _backdropSignature = ""; ApplySurfaceAppearance(); }
+            RenderNavigation(); _ = RefreshGitStatusAsync(force: true);
         }, Localization.Strings.T("Dialog.Save"), () =>
         {
             // Reset only the editor to defaults; projects, tools and sessions are untouched.
@@ -111,6 +151,48 @@ public sealed partial class MainWindow
         });
         return d;
     }
+
+    private static string? GetBundledCliDirectory()
+    {
+        var dir = Path.Combine(AppContext.BaseDirectory, "cli");
+        return Directory.Exists(dir) ? dir : null;
+    }
+
+    private static bool IsCliOnUserPath(string cliDir)
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            var normalizedTarget = cliDir.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+            var rawPath = Environment.GetEnvironmentVariable("PATH", EnvironmentVariableTarget.User) ?? "";
+            return rawPath.Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries)
+                .Select(p => p.Trim().TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar))
+                .Any(p => string.Equals(p, normalizedTarget, StringComparison.OrdinalIgnoreCase));
+        }
+        var localBin = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".local", "bin", "termfold");
+        return File.Exists(localBin);
+    }
+
+    private static string RegisterCliOnUserPath(string cliDir)
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            var normalizedTarget = cliDir.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+            var current = Environment.GetEnvironmentVariable("PATH", EnvironmentVariableTarget.User) ?? "";
+            if (!IsCliOnUserPath(cliDir))
+            {
+                var updated = string.IsNullOrWhiteSpace(current) ? normalizedTarget
+                    : current.TrimEnd().EndsWith(Path.PathSeparator) ? current + normalizedTarget : current + Path.PathSeparator + normalizedTarget;
+                Environment.SetEnvironmentVariable("PATH", updated, EnvironmentVariableTarget.User);
+            }
+            return Localization.Strings.F("Settings.CliPathAddedNotice", normalizedTarget);
+        }
+        var binDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".local", "bin");
+        Directory.CreateDirectory(binDir);
+        var linkPath = Path.Combine(binDir, "termfold");
+        if (File.Exists(linkPath)) File.Delete(linkPath);
+        File.CreateSymbolicLink(linkPath, Path.Combine(cliDir, "termfold"));
+        return Localization.Strings.F("Settings.CliPathLinkedNotice", linkPath);
+    }
     private async void ProjectSettingsClick(object? s,RoutedEventArgs e) => await Guard(async () =>
     {
         if(Project is not {} project) { return; }
@@ -118,7 +200,7 @@ public sealed partial class MainWindow
         var name = d.Text(Localization.Strings.T("Project.Name"),project.Name); var directory = d.Text(Localization.Strings.T("Project.Dir"),project.Directory);
         var favorite = d.Check(Localization.Strings.T("Project.Favorite"),project.IsFavorite);
         var env = d.Text(Localization.Strings.T("Project.Env"),FormDialog.FormatEnvironment(project.Environment),Localization.Strings.T("Settings.EnvHint"),true);
-        var remove = new Button { Content = Localization.Strings.T("Project.Remove"), HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Left };
+        var remove = new Button { Content = Localization.Strings.T("Project.Remove"), IsDanger = true, HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Left };
         remove.Click += async (_,_) => await Guard(async () =>
         {
             if(await ConfirmAsync(Localization.Strings.T("Project.Remove"), Localization.Strings.T("Project.RemoveConfirmShort")))
@@ -158,7 +240,7 @@ public sealed partial class MainWindow
             resume.Text = JsonSerializer.Serialize(t?.ResumeArguments ?? [], DesktopJsonContext.Instance.ListString);
             args.Text = JsonSerializer.Serialize(t?.Arguments ?? [], DesktopJsonContext.Instance.ListString); env.Text = t is null ? "" : FormDialog.FormatEnvironment(t.Environment);
         };
-        var delete = new Button { Content = Localization.Strings.T("Tools.Delete"), HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Left };
+        var delete = new Button { Content = Localization.Strings.T("Tools.Delete"), IsDanger = true, HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Left };
         delete.Click += async (_,_) => await Guard(() =>
         {
             if(picker.SelectedIndex > 0)
@@ -191,13 +273,13 @@ public sealed partial class MainWindow
     {
         var d = new FormDialog(Localization.Strings.T("Transfer.Title"),450);
         d.Note(Localization.Strings.T("Transfer.Note"));
-        var export = new Button { Content = Localization.Strings.T("Transfer.Export") };
+        var export = new Button { Content = Localization.Strings.T("Transfer.Export"), HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Left };
         export.Click += async (_,_) => await Guard(async () =>
         {
             var file = await StorageProvider.SaveFilePickerAsync(new FilePickerSaveOptions { Title = Localization.Strings.T("Transfer.ExportTitle"), SuggestedFileName = "termfold.json", DefaultExtension = "json" });
             if(file?.TryGetLocalPath() is {} path) { await _store.ExportAsync(path); Notice(Localization.Strings.T("Transfer.Exported")); d.Close(true); }
         });
-        var import = new Button { Content = Localization.Strings.T("Transfer.Import") };
+        var import = new Button { Content = Localization.Strings.T("Transfer.Import"), HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Left };
         import.Click += async (_,_) => await Guard(async () =>
         {
             var files = await StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions { Title = Localization.Strings.T("Transfer.ImportTitle"), AllowMultiple = false, FileTypeFilter = new[]{ new FilePickerFileType(Localization.Strings.T("Transfer.FilterJson")) { Patterns = new[]{"*.json"} } } });
@@ -364,7 +446,7 @@ public sealed partial class MainWindow
             cmd.Text = t?.Command ?? "";
             autoExec.IsChecked = t?.AutoExecute ?? true;
         };
-        var del = new Button { Content = Localization.Strings.T("Templates.Delete"), HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Left };
+        var del = new Button { Content = Localization.Strings.T("Templates.Delete"), IsDanger = true, HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Left };
         del.Click += (_, _) =>
         {
             if (picker.SelectedIndex <= 0) return;

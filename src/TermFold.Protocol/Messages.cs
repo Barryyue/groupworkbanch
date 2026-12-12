@@ -69,6 +69,12 @@ public static class ErrorCodes
     public const string SpawnFailed = "spawn-failed";
     public const string InvalidArgument = "invalid-argument";
     public const string HostStopping = "host-stopping";
+    public const string ProtocolMismatch = "protocol-mismatch";
+    public const string HostNotFound = "host-not-found";
+    public const string HostStartFailed = "host-start-failed";
+    public const string HostTimeout = "host-timeout";
+    public const string HostDisconnected = "host-disconnected";
+    public const string UnexpectedResponse = "unexpected-response";
 }
 
 /// <summary>One UTF-8 JSON object per line. Bytes use JSON's base64 representation, never text decoding.</summary>

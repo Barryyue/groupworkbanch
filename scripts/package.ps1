@@ -14,7 +14,8 @@ $mode = if ($Aot) { 'aot' } else { 'self-contained' }
 $publish = Join-Path $root "artifacts/TermFold-$Runtime-$mode"
 $exe = if ($Runtime.StartsWith('win-')) { 'TermFold.exe' } else { 'TermFold' }
 $hostExe = if ($Runtime.StartsWith('win-')) { 'TermFold.SessionHost.exe' } else { 'TermFold.SessionHost' }
-foreach ($required in @($exe, "host/$hostExe", 'THIRD-PARTY-NOTICES.md', 'LICENSE', 'COPYING', 'licenses/AtomUI-LICENSE.txt')) {
+$cliExe = if ($Runtime.StartsWith('win-')) { 'termfold.exe' } else { 'termfold' }
+foreach ($required in @($exe, "host/$hostExe", "cli/$cliExe", 'THIRD-PARTY-NOTICES.md', 'LICENSE', 'COPYING', 'licenses/AtomUI-LICENSE.txt')) {
   if (-not (Test-Path (Join-Path $publish $required))) { throw "Missing publish artifact: $required" }
 }
 $dist = Join-Path $root "artifacts/releases/$Version/packages"
@@ -81,6 +82,7 @@ exec /opt/termfold/TermFold "$@"
   & chmod 755 "$app/TermFold" "$stage/usr/bin/termfold"
   if ($LASTEXITCODE -ne 0) { throw 'chmod failed.' }
   if (Test-Path "$app/host/TermFold.SessionHost") { & chmod 755 "$app/host/TermFold.SessionHost"; if ($LASTEXITCODE -ne 0) { throw 'Host chmod failed.' } }
+  if (Test-Path "$app/cli/termfold") { & chmod 755 "$app/cli/termfold"; if ($LASTEXITCODE -ne 0) { throw 'CLI chmod failed.' } }
   & dpkg-deb --root-owner-group --build $stage "$dist/TermFold-$Version-$Runtime.deb"
   if ($LASTEXITCODE -ne 0) { throw 'dpkg-deb failed.' }
   & tar -czf "$dist/TermFold-$Version-$Runtime.tar.gz" -C $app .

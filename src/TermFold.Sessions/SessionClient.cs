@@ -44,7 +44,7 @@ public sealed class SessionClient : IDisposable
             var executable = _options.HostExecutablePath ?? Path.Combine(AppContext.BaseDirectory, "host",
                 OperatingSystem.IsWindows() ? "TermFold.SessionHost.exe" : "TermFold.SessionHost");
             executable = Path.GetFullPath(executable);
-            if (!File.Exists(executable)) throw new FileNotFoundException("Session host executable was not found. Copy the complete host build into the app's host directory, or set HostExecutablePath.", executable);
+            if (!File.Exists(executable)) throw new SessionException($"Session host executable was not found: {executable}", ErrorCodes.HostNotFound);
             var start = new ProcessStartInfo
             {
                 FileName = executable.EndsWith(".dll", StringComparison.OrdinalIgnoreCase) ? "dotnet" : executable,
@@ -56,7 +56,7 @@ public sealed class SessionClient : IDisposable
             start.ArgumentList.Add("--state"); start.ArgumentList.Add(_options.StatePath ?? Wire.DefaultStatePath(_pipeName));
             start.ArgumentList.Add("--replay-enabled"); start.ArgumentList.Add(_options.ReplayEnabled.ToString());
             start.ArgumentList.Add("--log-enabled"); start.ArgumentList.Add(_options.LogEnabled.ToString());
-            using var process = Process.Start(start) ?? throw new IOException("Host process did not start");
+            using var process = Process.Start(start) ?? throw new SessionException("Host process did not start", ErrorCodes.HostStartFailed);
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
             timeout.CancelAfter(_options.StartupTimeout);
             try
@@ -66,7 +66,7 @@ public sealed class SessionClient : IDisposable
             }
             catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
             {
-                throw new TimeoutException($"Session host did not become ready. See log: {_options.LogPath}");
+                throw new SessionException($"Session host did not become ready. See log: {_options.LogPath}", ErrorCodes.HostTimeout);
             }
         }
         finally { _startup.Release(); }
@@ -79,7 +79,7 @@ public sealed class SessionClient : IDisposable
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
             timeout.CancelAfter(TimeSpan.FromMilliseconds(250));
             var info = await RequestAsync<HostInfo>("ping", null, timeout.Token).ConfigureAwait(false);
-            if (info.ProtocolVersion != Wire.ProtocolVersion) throw new SessionException($"Unsupported host protocol {info.ProtocolVersion}; expected {Wire.ProtocolVersion}");
+            if (info.ProtocolVersion != Wire.ProtocolVersion) throw new SessionException($"Unsupported host protocol {info.ProtocolVersion}; expected {Wire.ProtocolVersion}", ErrorCodes.ProtocolMismatch);
             HostProcessId = info.ProcessId;
             return true;
         }
@@ -170,7 +170,7 @@ public sealed class SessionClient : IDisposable
             var writer = Wire.Writer(pipe);
             var id = Guid.NewGuid().ToString("N");
             await Wire.WriteAsync(writer, Message.Create(id, "attach", new SessionId(sessionId)), timeout.Token).ConfigureAwait(false);
-            var reply = await Wire.ReadAsync(reader, timeout.Token).ConfigureAwait(false) ?? throw new EndOfStreamException("Host disconnected during attach");
+            var reply = await Wire.ReadAsync(reader, timeout.Token).ConfigureAwait(false) ?? throw new SessionException("Host disconnected during attach", ErrorCodes.HostDisconnected);
             CheckReply(reply, id);
             return new AttachmentTransport(pipe, reader, writer, reply.Get<AttachResult>());
         }
@@ -188,11 +188,11 @@ public sealed class SessionClient : IDisposable
         using var writer = Wire.Writer(pipe);
         var id = Guid.NewGuid().ToString("N");
         await Wire.WriteAsync(writer, Message.Create(id, "subscribe-events"), connectTimeout.Token).ConfigureAwait(false);
-        var reply = await Wire.ReadAsync(reader, connectTimeout.Token).ConfigureAwait(false) ?? throw new EndOfStreamException("Host disconnected during subscribe-events");
+        var reply = await Wire.ReadAsync(reader, connectTimeout.Token).ConfigureAwait(false) ?? throw new SessionException("Host disconnected during subscribe-events", ErrorCodes.HostDisconnected);
         CheckReply(reply, id);
         while (await Wire.ReadAsync(reader, cancellationToken).ConfigureAwait(false) is { } msg)
         {
-            if (msg.Action != "event") throw new InvalidDataException($"Unexpected event action '{msg.Action}'");
+            if (msg.Action != "event") throw new SessionException($"Unexpected event action '{msg.Action}'", ErrorCodes.UnexpectedResponse);
             await onEvent(msg.Get<SessionEvent>()).ConfigureAwait(false);
         }
     }
@@ -224,16 +224,16 @@ public sealed class SessionClient : IDisposable
         using var writer = Wire.Writer(pipe);
         var id = Guid.NewGuid().ToString("N");
         await Wire.WriteAsync(writer, Message.Create(id, action, payload), timeout.Token).ConfigureAwait(false);
-        var reply = await Wire.ReadAsync(reader, timeout.Token).ConfigureAwait(false) ?? throw new EndOfStreamException("Host disconnected before responding");
+        var reply = await Wire.ReadAsync(reader, timeout.Token).ConfigureAwait(false) ?? throw new SessionException("Host disconnected before responding", ErrorCodes.HostDisconnected);
         CheckReply(reply, id);
         return reply.Get<T>();
     }
 
     internal static void CheckReply(Message reply, string id)
     {
-        if (reply.Id != id) throw new InvalidDataException("Response id does not match request");
+        if (reply.Id != id) throw new SessionException("Response id does not match request", ErrorCodes.UnexpectedResponse);
         if (reply.Action == "error") throw new SessionException(reply.Error ?? "Host request failed", reply.Code);
-        if (reply.Action != "ok") throw new InvalidDataException($"Unexpected response '{reply.Action}'");
+        if (reply.Action != "ok") throw new SessionException($"Unexpected response '{reply.Action}'", ErrorCodes.UnexpectedResponse);
     }
 
     // Attachments own their own lifetime; disposing this management object never kills sessions or attachments.

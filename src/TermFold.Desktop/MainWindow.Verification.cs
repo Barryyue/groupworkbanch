@@ -40,7 +40,8 @@ public sealed partial class MainWindow
             var settingsDialog = CreateSettingsDialog();
             if (settingsDialog.IsMinimizeCaptionButtonVisible || settingsDialog.IsMaximizeCaptionButtonVisible || !settingsDialog.IsCloseCaptionButtonVisible)
                 throw new Exception("Form dialogs must show only the AtomUI close caption.");
-            var dialogFields = settingsDialog.Fields.Items.OfType<FormItem>().Select(item => item.Content).OfType<Control>().ToArray();
+            var settingsForms = settingsDialog.GetLogicalDescendants().OfType<Form>().ToArray();
+            var dialogFields = settingsForms.SelectMany(form => form.Items.OfType<FormItem>()).Select(item => item.Content).OfType<Control>().ToArray();
             var dialogInputs = dialogFields.OfType<TextBox>().ToArray();
             if (!dialogInputs.Any(input => input is AtomUI.Desktop.Controls.LineEdit)
                 || !dialogInputs.Any(input => input is AtomUI.Desktop.Controls.TextArea)
@@ -49,8 +50,11 @@ public sealed partial class MainWindow
             if (!dialogFields.OfType<AtomUI.Desktop.Controls.Select>().Any()
                 || dialogFields.Any(field => field.GetType() == typeof(Avalonia.Controls.ComboBox) || field.GetType() == typeof(Avalonia.Controls.CheckBox)))
                 throw new Exception("Dialog choices must be AtomUI Select.");
-            if (settingsDialog.Fields.FormLayout != AtomUI.Controls.FormLayout.Vertical)
+            if (!settingsForms.Any() || settingsForms.Any(form => form.FormLayout != AtomUI.Controls.FormLayout.Vertical))
                 throw new Exception("Dialog fields are not laid out by an AtomUI vertical Form.");
+            var settingsTabs = settingsDialog.GetLogicalDescendants().OfType<AtomUI.Desktop.Controls.TabControl>().FirstOrDefault();
+            if (settingsTabs is null || settingsTabs.Items.Count != 4)
+                throw new Exception("Settings dialog must group fields into 4 AtomUI tabs.");
             var dialogResult = settingsDialog.ShowDialog<bool>(this);
             settingsDialog.RaiseEvent(new KeyEventArgs { RoutedEvent = KeyDownEvent, Key = Key.Escape });
             await UntilAsync(() => Task.FromResult(dialogResult.IsCompleted));
@@ -232,7 +236,7 @@ public sealed partial class MainWindow
             UpdateService.ValidateAsset(AssetFrom("barryyue/termfold"), assetVersion);
             var foreignRejected = false;
             try { UpdateService.ValidateAsset(AssetFrom("someone/else"), assetVersion); }
-            catch (InvalidDataException) { foreignRejected = true; }
+            catch (UpdateException) { foreignRejected = true; }
             if (!foreignRejected) throw new Exception("A manifest from another repository was accepted.");
             checks.Add("Update manifests validate whatever the repository name casing is");
             using (var signer = System.Security.Cryptography.ECDsa.Create(System.Security.Cryptography.ECCurve.NamedCurves.nistP256))
@@ -248,7 +252,7 @@ public sealed partial class MainWindow
                 signedManifest.Assets[0].Sha256 = new string('b', 64);
                 var rejected = false;
                 try { UpdateService.VerifyChannelSignature(signedManifest, pubPem); }
-                catch (InvalidDataException) { rejected = true; }
+                catch (UpdateException) { rejected = true; }
                 if (!rejected) throw new Exception("Tampered update manifest passed signature verification.");
             }
             checks.Add("Channel manifest ECDSA signature verification accepts valid payloads and rejects tampered hashes");
@@ -364,13 +368,13 @@ public sealed partial class MainWindow
             imeProbe.Text = savedFilter;
             checks.Add("IME guard: Ctrl+Space stays free and LineEdit preserves CJK, fullwidth punctuation and emoji");
             Localization.Strings.SetLanguage("zh-TW");
-            if (Application.Current!.Resources["L10n.Sidebar.Projects"]?.ToString() != "工作目錄")
+            if (!Application.Current!.Resources.TryGetResource("L10n.Sidebar.Projects", null, out var twVal) || twVal?.ToString() != "工作目錄")
                 throw new Exception("Traditional Chinese localization did not update resource dictionary.");
             Localization.Strings.SetLanguage("en-US");
-            if (Application.Current!.Resources["L10n.Sidebar.Projects"]?.ToString() != "PROJECTS")
+            if (!Application.Current!.Resources.TryGetResource("L10n.Sidebar.Projects", null, out var enVal) || enVal?.ToString() != "PROJECTS")
                 throw new Exception("English localization did not update resource dictionary.");
             Localization.Strings.SetLanguage("zh-CN");
-            if (Application.Current!.Resources["L10n.Sidebar.Projects"]?.ToString() != "工作目录")
+            if (!Application.Current!.Resources.TryGetResource("L10n.Sidebar.Projects", null, out var cnVal) || cnVal?.ToString() != "工作目录")
                 throw new Exception("Simplified Chinese localization did not restore resource dictionary.");
             checks.Add("Three-language localization (zh-CN, zh-TW, en-US) switches live resources cleanly");
             // Top-right SearchButton opens Command Palette (FormDialog with non-IFormItemAware StackPanel).

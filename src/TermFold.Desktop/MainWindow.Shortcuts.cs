@@ -16,8 +16,7 @@ public sealed partial class MainWindow
     {
         var dialog = new FormDialog(Localization.Strings.T("Shortcuts.Title"), 640);
         var pending = new Dictionary<string, string>(ShortcutMap.Compact(_settings.Shortcuts), StringComparer.Ordinal);
-        var labels = new Dictionary<string, TextBlock>(StringComparer.Ordinal);
-        var buttons = new Dictionary<string, AtomUI.Desktop.Controls.Button>(StringComparer.Ordinal);
+        var gestureButtons = new Dictionary<string, AtomUI.Desktop.Controls.Button>(StringComparer.Ordinal);
         var rows = new StackPanel { Spacing = 4 };
         var status = new TextBlock { Classes = { "secondary" }, FontSize = 12, TextWrapping = Avalonia.Media.TextWrapping.Wrap };
         string? capturing = null;
@@ -25,8 +24,18 @@ public sealed partial class MainWindow
         void Render(string id)
         {
             var command = ShortcutMap.Commands.First(c => c.Id == id);
-            labels[id].Text = ShortcutMap.GestureFor(command, pending) ?? command.DefaultGesture;
-            buttons[id].Content = capturing == id ? Localization.Strings.T("Shortcuts.Capturing") : Localization.Strings.T("Shortcuts.Edit");
+            var active = capturing == id;
+            gestureButtons[id].Content = active ? Localization.Strings.T("Shortcuts.Capturing") : ShortcutMap.GestureFor(command, pending) ?? command.DefaultGesture;
+            // The bordered key cap is the edit affordance itself; it turns primary while recording.
+            gestureButtons[id].ButtonType = active ? AtomUI.Desktop.Controls.ButtonType.Primary : AtomUI.Desktop.Controls.ButtonType.Default;
+        }
+        void BeginCapture(string id)
+        {
+            var command = ShortcutMap.Commands.First(c => c.Id == id);
+            capturing = id;
+            status.Text = Localization.Strings.F("Shortcuts.StatusCapturing", command.Label);
+            foreach (var other in ShortcutMap.Commands) Render(other.Id);
+            Render(id);
         }
         void ResetAll()
         {
@@ -38,20 +47,18 @@ public sealed partial class MainWindow
         foreach (var command in ShortcutMap.Commands)
         {
             var label = new TextBlock { Text = command.Label, VerticalAlignment = VerticalAlignment.Center, FontSize = 12.5 };
-            var gesture = new TextBlock { VerticalAlignment = VerticalAlignment.Center, FontSize = 12, Classes = { "secondary" }, MinWidth = 130 };
-            var edit = new AtomUI.Desktop.Controls.Button { Content = Localization.Strings.T("Shortcuts.Edit"), SizeType = AtomUI.CustomizableSizeType.Small };
-            labels[command.Id] = gesture; buttons[command.Id] = edit;
-            var id = command.Id;
-            edit.Click += (_, _) =>
+            var gestureButton = new AtomUI.Desktop.Controls.Button
             {
-                capturing = id;
-                status.Text = Localization.Strings.F("Shortcuts.StatusCapturing", command.Label);
-                foreach (var other in ShortcutMap.Commands) Render(other.Id);
-                Render(id);
+                ButtonType = AtomUI.Desktop.Controls.ButtonType.Default,
+                SizeType = AtomUI.CustomizableSizeType.Small,
+                HorizontalAlignment = HorizontalAlignment.Stretch
             };
-            var row = new Grid { ColumnDefinitions = new ColumnDefinitions("*,130,Auto"), Margin = new Thickness(0, 2) };
-            row.Children.Add(label); Grid.SetColumn(gesture, 1); row.Children.Add(gesture);
-            Grid.SetColumn(edit, 2); row.Children.Add(edit);
+            ToolTip.SetTip(gestureButton, Localization.Strings.T("Shortcuts.Edit"));
+            gestureButtons[command.Id] = gestureButton;
+            var id = command.Id;
+            gestureButton.Click += (_, _) => BeginCapture(id);
+            var row = new Grid { ColumnDefinitions = new ColumnDefinitions("*,160"), Margin = new Thickness(0, 2, 12, 2) };
+            row.Children.Add(label); Grid.SetColumn(gestureButton, 1); row.Children.Add(gestureButton);
             rows.Children.Add(row);
             Render(command.Id);
         }
@@ -59,7 +66,11 @@ public sealed partial class MainWindow
         dialog.Add(new ScrollViewer { Content = rows, MaxHeight = 420, HorizontalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Disabled });
         dialog.Add(status);
         dialog.Note(Localization.Strings.T("Shortcuts.Note"));
-        var reset = new AtomUI.Desktop.Controls.Button { Content = Localization.Strings.T("Shortcuts.ResetDefaults"), HorizontalAlignment = HorizontalAlignment.Left };
+        var reset = new AtomUI.Desktop.Controls.Button
+        {
+            Content = Localization.Strings.T("Shortcuts.ResetDefaults"),
+            HorizontalAlignment = HorizontalAlignment.Left
+        };
         reset.Click += (_, _) => ResetAll();
         dialog.Add(reset);
 

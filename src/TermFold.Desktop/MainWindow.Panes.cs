@@ -169,10 +169,21 @@ public sealed partial class MainWindow
         if (sessionId is null || !_paneTitles.TryGetValue(sessionId, out var editor)) return;
         editor.Focus(); editor.SelectAll();
     }
-    private static string DisplayPaneTitle(SessionInfo session) =>
-        session.TitleSource == "manual" || string.IsNullOrWhiteSpace(session.OscTitle)
-            ? session.Name
-            : session.OscTitle!;
+    private static string DisplayPaneTitle(SessionInfo session)
+    {
+        if (session.TitleSource == "manual" || string.IsNullOrWhiteSpace(session.OscTitle))
+            return session.Name;
+        var osc = session.OscTitle.Trim();
+        var exe = session.Launch.Executable;
+        // ConPTY/shells emit their full executable path as the initial OSC title; keep the friendly session name instead.
+        if (!string.IsNullOrWhiteSpace(exe)
+            && (string.Equals(osc, exe, StringComparison.OrdinalIgnoreCase)
+                || (Path.IsPathFullyQualified(osc) && string.Equals(Path.GetFileName(osc), Path.GetFileName(exe), StringComparison.OrdinalIgnoreCase))))
+        {
+            return session.Name;
+        }
+        return osc;
+    }
 
     private static (Color Color, string Tip) PaneStatusAppearance(SessionInfo session)
     {
@@ -262,13 +273,14 @@ public sealed partial class MainWindow
             var border = new Border { Child = pane, BorderThickness = new Thickness(1), Classes = { "pane-frame" } };
             if (id == _layout.SelectedSessionId) border.Classes.Add("active");
             _paneBorders[id] = border;
-            var header = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,Auto,*,Auto"), Margin = new Thickness(6, 1, 4, 1) };
-            // Left 2.5px bar holds the tool/user marker colour, freeing the status dot for live agent/shell state.
-            var marker = new Border { Width = 3, Height = 14, CornerRadius = new CornerRadius(2), Margin = new Thickness(0, 0, 4, 0), VerticalAlignment = VerticalAlignment.Center };
+            var header = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,*,Auto"), Margin = new Thickness(6, 1, 4, 1) };
+            var (_, statusTip) = PaneStatusAppearance(session);
+            var marker = new Border { Width = 8, Height = 8, CornerRadius = new CornerRadius(4), VerticalAlignment = VerticalAlignment.Center };
             marker.Background = new SolidColorBrush(PaneMarkerColor(id));
-            ToolTip.SetTip(marker, Localization.Strings.T("Pane.MarkerTip"));
             marker.Cursor = new Cursor(StandardCursorType.Hand);
-            var markerHit = new Border { Padding = new Thickness(2, 0, 2, 0), Background = Brushes.Transparent, VerticalAlignment = VerticalAlignment.Center, Child = marker };
+            var markerHit = new Border { Padding = new Thickness(2, 4, 6, 4), Background = Brushes.Transparent, VerticalAlignment = VerticalAlignment.Center, Child = marker };
+            ToolTip.SetTip(markerHit, $"{statusTip}\n{Localization.Strings.T("Pane.MarkerTip")}");
+            markerHit.Cursor = new Cursor(StandardCursorType.Hand);
             markerHit.PointerPressed += (_, e) =>
             {
                 e.Handled = true;
@@ -276,10 +288,6 @@ public sealed partial class MainWindow
                 marker.Background = new SolidColorBrush(CyclePaneMarker(id));
             };
             header.Children.Add(markerHit);
-            var (statusColor, statusTip) = PaneStatusAppearance(session);
-            var statusDot = new Border { Width = 7, Height = 7, CornerRadius = new CornerRadius(4), Margin = new Thickness(0, 0, 7, 0), VerticalAlignment = VerticalAlignment.Center, Background = new SolidColorBrush(statusColor) };
-            ToolTip.SetTip(statusDot, statusTip);
-            Grid.SetColumn(statusDot, 1); header.Children.Add(statusDot);
             // A single always-present inline editor: clicking puts the caret in place, F2 selects all,
             // Enter commits, Escape restores. No control swap means no layout jump.
             var editor = new LineEdit
@@ -297,14 +305,14 @@ public sealed partial class MainWindow
                 else if (e.Key == Key.Escape) { e.Handled = true; CancelPaneTitleEdit(id); }
             };
             editor.LostFocus += async (_, _) => await CommitPaneTitleAsync(id, editor);
-            Grid.SetColumn(editor, 2); header.Children.Add(editor);
+            Grid.SetColumn(editor, 1); header.Children.Add(editor);
             var menuButton = new Button
             {
                 ButtonType = ButtonType.Text, SizeType = CustomizableSizeType.Small, Icon = ThemeTokens.Icon(AntDesignIconKind.EllipsisOutlined),
                 VerticalAlignment = VerticalAlignment.Center
             };
             ToolTip.SetTip(menuButton, Localization.Strings.T("Pane.MenuTip"));
-            Grid.SetColumn(menuButton, 3); header.Children.Add(menuButton);
+            Grid.SetColumn(menuButton, 2); header.Children.Add(menuButton);
             pane.Children.Add(header);
             Control content = session.Pid == 0
                 ? new TextBlock { Text = Localization.Strings.T("Pane.HistoryPlaceholder"),

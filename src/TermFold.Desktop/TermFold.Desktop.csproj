@@ -44,4 +44,12 @@
   <Target Name="PublishSessionHost" AfterTargets="Publish">
     <MSBuild Projects="../TermFold.SessionHost/TermFold.SessionHost.csproj" Targets="Publish" Properties="Configuration=$(Configuration);PublishDir=$(PublishDir)host/;RuntimeIdentifier=$(RuntimeIdentifier);SelfContained=$(SelfContained);PublishAot=$(PublishAot)" />
   </Target>
+  <Target Name="CopyCli" AfterTargets="Build">
+    <MSBuild Projects="../TermFold.Cli/TermFold.Cli.csproj" Targets="Build" Properties="Configuration=$(Configuration)" />
+    <ItemGroup><CliFiles Include="../TermFold.Cli/bin/$(Configuration)/net10.0/*" /></ItemGroup>
+    <Copy SourceFiles="@(CliFiles)" DestinationFolder="$(OutDir)cli" SkipUnchangedFiles="true" />
+  </Target>
+  <Target Name="PublishCli" AfterTargets="Publish">
+    <MSBuild Projects="../TermFold.Cli/TermFold.Cli.csproj" Targets="Publish" Properties="Configuration=$(Configuration);PublishDir=$(PublishDir)cli/;RuntimeIdentifier=$(RuntimeIdentifier);SelfContained=$(SelfContained);PublishAot=$(PublishAot)" />
+  </Target>
 </Project>

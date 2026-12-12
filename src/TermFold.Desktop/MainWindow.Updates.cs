@@ -296,7 +296,7 @@ public sealed partial class MainWindow
             Apply(channel, startup, auto);
             dialog.Close(true); await CheckForUpdatesAsync(false);
         });
-        var installNow = new Button { Content = Localization.Strings.T("Updates.InstallNow"), HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Left, IsVisible = _updates.Stage == UpdateStage.Ready };
+        var installNow = new Button { Content = Localization.Strings.T("Updates.InstallNow"), ButtonType = ButtonType.Primary, HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Left, IsVisible = _updates.Stage == UpdateStage.Ready };
         installNow.Click += async (_, _) => { dialog.Close(true); await OfferInstallAsync(); };
         dialog.Add(installNow);
         dialog.Add(check);

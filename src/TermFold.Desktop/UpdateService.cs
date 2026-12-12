@@ -7,6 +7,28 @@ using System.Text.Json;
 
 namespace TermFold.Desktop;
 
+internal static class UpdateErrorCodes
+{
+    public const string InvalidVersion = "invalid-version";
+    public const string UnknownChannel = "unknown-channel";
+    public const string EmptyManifest = "empty-manifest";
+    public const string ManifestMismatch = "manifest-mismatch";
+    public const string ManifestMissingSignature = "manifest-missing-signature";
+    public const string ManifestInvalidSignature = "manifest-invalid-signature";
+    public const string PackageVersionMismatch = "package-version-mismatch";
+    public const string PackageSourceInvalid = "package-source-invalid";
+    public const string PackageMetadataInvalid = "package-metadata-invalid";
+    public const string PackageLengthMismatch = "package-length-mismatch";
+    public const string PackageSizeExceeded = "package-size-exceeded";
+    public const string PackageIncomplete = "package-incomplete";
+    public const string PackageHashMismatch = "package-hash-mismatch";
+}
+
+internal sealed class UpdateException(string code, string message) : IOException(message)
+{
+    public string Code { get; } = code;
+}
+
 internal static class AppVersion
 {
     public static string Current => typeof(AppVersion).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion ?? "0.0.0";
@@ -29,7 +51,8 @@ internal static class AppVersion
     private static (Version Core, string[] Pre) Parse(string value)
     {
         var parts = value.TrimStart('v').Split('+')[0].Split('-', 2);
-        if (!Version.TryParse(parts[0], out var core) || core.Build < 0) throw new InvalidDataException("版本号格式错误。");
+        if (!Version.TryParse(parts[0], out var core) || core.Build < 0)
+            throw new UpdateException(UpdateErrorCodes.InvalidVersion, "Invalid version format.");
         return (core, parts.Length > 1 ? parts[1].Split('.') : []);
     }
 }
@@ -81,7 +104,8 @@ internal sealed class UpdateService
         + "-" + RuntimeInformation.ProcessArchitecture.ToString().ToLowerInvariant();
     public async Task<AvailableUpdate?> CheckAsync(string channel, CancellationToken cancellationToken = default)
     {
-        if (channel is not ("stable" or "preview")) throw new ArgumentException("未知更新通道。");
+        if (channel is not ("stable" or "preview"))
+            throw new UpdateException(UpdateErrorCodes.UnknownChannel, "Unknown update channel.");
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         timeout.CancelAfter(TimeSpan.FromSeconds(12));
         cancellationToken = timeout.Token;
@@ -89,8 +113,10 @@ internal sealed class UpdateService
         using var response = await Client.GetAsync(uri, cancellationToken);
         if (response.StatusCode == System.Net.HttpStatusCode.NotFound) return null;
         response.EnsureSuccessStatusCode();
-        var manifest = JsonSerializer.Deserialize(await response.Content.ReadAsStringAsync(cancellationToken), UpdateJsonContext.Default.ChannelManifest) ?? throw new InvalidDataException("更新清单为空。");
-        if (manifest.SchemaVersion != 1 || manifest.Channel != channel || (channel == "stable" && manifest.Version.Contains('-'))) throw new InvalidDataException("更新清单通道或版本错误。");
+        var manifest = JsonSerializer.Deserialize(await response.Content.ReadAsStringAsync(cancellationToken), UpdateJsonContext.Default.ChannelManifest)
+            ?? throw new UpdateException(UpdateErrorCodes.EmptyManifest, "Update manifest is empty.");
+        if (manifest.SchemaVersion != 1 || manifest.Channel != channel || (channel == "stable" && manifest.Version.Contains('-')))
+            throw new UpdateException(UpdateErrorCodes.ManifestMismatch, "Update manifest channel or version mismatch.");
         if (AppVersion.Compare(manifest.Version, AppVersion.Current) <= 0) return null;
         var runtime = RuntimeName();
         // Prefer the self-update payload on Windows; elsewhere the system installer is the safe path.
@@ -123,21 +149,24 @@ internal sealed class UpdateService
     {
         if (string.IsNullOrWhiteSpace(publicKeyPem)) return;
         if (string.IsNullOrWhiteSpace(manifest.Signature))
-            throw new InvalidDataException("更新清单缺少签名。");
+            throw new UpdateException(UpdateErrorCodes.ManifestMissingSignature, "Update manifest signature is missing.");
         using var ecdsa = ECDsa.Create();
         ecdsa.ImportFromPem(publicKeyPem);
         var signature = Convert.FromBase64String(manifest.Signature);
         if (!ecdsa.VerifyData(CanonicalManifestPayload(manifest), signature, HashAlgorithmName.SHA256))
-            throw new InvalidDataException("更新清单签名无效，可能已被篡改。");
+            throw new UpdateException(UpdateErrorCodes.ManifestInvalidSignature, "Update manifest signature is invalid.");
     }
 
     internal static void ValidateAsset(UpdateAsset asset, string version)
     {
         const StringComparison pathComparison = StringComparison.OrdinalIgnoreCase;
         var expected = $"/{Repository}/releases/download/v{version}/{asset.FileName}";
-        if (!Uri.TryCreate(asset.Url, UriKind.Absolute, out var boundUri) || !boundUri.AbsolutePath.Equals(expected, pathComparison) || !asset.FileName.StartsWith($"TermFold-{version}-{asset.Runtime}", StringComparison.Ordinal)) throw new InvalidDataException("更新包与版本不匹配。");
-        if (!Uri.TryCreate(asset.Url, UriKind.Absolute, out var uri) || uri.Scheme != "https" || !uri.Host.Equals("github.com", StringComparison.OrdinalIgnoreCase) || !uri.AbsolutePath.StartsWith($"/{Repository}/releases/download/", pathComparison) || !string.IsNullOrEmpty(uri.Query) || !string.IsNullOrEmpty(uri.Fragment)) throw new InvalidDataException("更新包来源错误。");
-        if (asset.FileName != Path.GetFileName(asset.FileName) || asset.FileName.IndexOfAny(['/', '\\', ':']) >= 0 || string.IsNullOrWhiteSpace(asset.FileName) || asset.Size <= 0 || asset.Size > 2L * 1024 * 1024 * 1024 || asset.Sha256.Length != 64 || !asset.Sha256.All(Uri.IsHexDigit)) throw new InvalidDataException("更新包元数据错误。");
+        if (!Uri.TryCreate(asset.Url, UriKind.Absolute, out var boundUri) || !boundUri.AbsolutePath.Equals(expected, pathComparison) || !asset.FileName.StartsWith($"TermFold-{version}-{asset.Runtime}", StringComparison.Ordinal))
+            throw new UpdateException(UpdateErrorCodes.PackageVersionMismatch, "Update package does not match manifest version.");
+        if (!Uri.TryCreate(asset.Url, UriKind.Absolute, out var uri) || uri.Scheme != "https" || !uri.Host.Equals("github.com", StringComparison.OrdinalIgnoreCase) || !uri.AbsolutePath.StartsWith($"/{Repository}/releases/download/", pathComparison) || !string.IsNullOrEmpty(uri.Query) || !string.IsNullOrEmpty(uri.Fragment))
+            throw new UpdateException(UpdateErrorCodes.PackageSourceInvalid, "Update package source URL is invalid.");
+        if (asset.FileName != Path.GetFileName(asset.FileName) || asset.FileName.IndexOfAny(['/', '\\', ':']) >= 0 || string.IsNullOrWhiteSpace(asset.FileName) || asset.Size <= 0 || asset.Size > 2L * 1024 * 1024 * 1024 || asset.Sha256.Length != 64 || !asset.Sha256.All(Uri.IsHexDigit))
+            throw new UpdateException(UpdateErrorCodes.PackageMetadataInvalid, "Update package metadata is invalid.");
     }
     /// <summary>
     /// A stable directory per payload, so an interrupted download is resumed from the same ".part"
@@ -177,9 +206,9 @@ internal sealed class UpdateService
             var resumed = response.StatusCode == System.Net.HttpStatusCode.PartialContent && existing > 0;
             if (!resumed) existing = 0;
             if (resumed && response.Content.Headers.ContentRange?.Length is long declared && declared != asset.Size)
-                throw new InvalidDataException("更新包长度不符。");
+                throw new UpdateException(UpdateErrorCodes.PackageLengthMismatch, "Update package length mismatch.");
             if (!resumed && response.Content.Headers.ContentLength is long size && size != asset.Size)
-                throw new InvalidDataException("更新包长度不符。");
+                throw new UpdateException(UpdateErrorCodes.PackageLengthMismatch, "Update package length mismatch.");
             var watch = Stopwatch.StartNew();
             var received = existing;
             var reported = TimeSpan.Zero;
@@ -197,7 +226,9 @@ internal sealed class UpdateService
                 var buffer = new byte[81920]; int read;
                 while ((read = await input.ReadAsync(buffer, cancellationToken)) > 0)
                 {
-                    received += read; if (received > asset.Size) throw new InvalidDataException("更新包超出声明长度。");
+                    received += read;
+                    if (received > asset.Size)
+                        throw new UpdateException(UpdateErrorCodes.PackageSizeExceeded, "Update package exceeded declared size.");
                     await output.WriteAsync(buffer.AsMemory(0, read), cancellationToken);
                     // 10 Hz is enough for a progress bar and keeps the UI thread free.
                     if (progress is not null && watch.Elapsed - reported > TimeSpan.FromMilliseconds(100))
@@ -206,13 +237,15 @@ internal sealed class UpdateService
                     }
                 }
             }
-            if (received != asset.Size) throw new InvalidDataException("更新包下载不完整。");
+            if (received != asset.Size)
+                throw new UpdateException(UpdateErrorCodes.PackageIncomplete, "Update package download incomplete.");
             Report();
             if (File.Exists(path)) File.Delete(path);
             File.Move(partial, path);
             await using var file = File.OpenRead(path);
             var hash = Convert.ToHexString(await SHA256.HashDataAsync(file, cancellationToken));
-            if (!hash.Equals(asset.Sha256, StringComparison.OrdinalIgnoreCase)) throw new InvalidDataException("更新包 SHA256 校验失败。");
+            if (!hash.Equals(asset.Sha256, StringComparison.OrdinalIgnoreCase))
+                throw new UpdateException(UpdateErrorCodes.PackageHashMismatch, "Update package SHA256 verification failed.");
             return path;
         }
         catch

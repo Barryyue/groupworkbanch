@@ -27,11 +27,11 @@
   <atom:Window.RightAddOn>
     <StackPanel Orientation="Horizontal" Spacing="2" VerticalAlignment="Center">
       <atom:WindowTitleBarButton Icon="{antdicons:AntDesignIconProvider Kind=SearchOutlined}" Click="CommandClick"
-                                 atom:ToolTip.Tip="{l10n:Tr Title.CommandPaletteTip}" AutomationProperties.Name="命令面板"/>
+                                 atom:ToolTip.Tip="{l10n:Tr Title.CommandPaletteTip}" AutomationProperties.Name="{l10n:Tr A11y.CommandPalette}"/>
       <atom:WindowTitleBarButton Icon="{antdicons:AntDesignIconProvider Kind=MoonOutlined}" Click="ThemeClick"
-                                 atom:ToolTip.Tip="{l10n:Tr Title.ThemeTip}" AutomationProperties.Name="切换主题"/>
+                                 atom:ToolTip.Tip="{l10n:Tr Title.ThemeTip}" AutomationProperties.Name="{l10n:Tr A11y.ToggleTheme}"/>
       <atom:WindowTitleBarButton Name="SettingsButton" Icon="{antdicons:AntDesignIconProvider Kind=SettingOutlined}" Click="SettingsClick"
-                                 atom:ToolTip.Tip="{l10n:Tr Title.SettingsTip}" AutomationProperties.Name="设置"/>
+                                 atom:ToolTip.Tip="{l10n:Tr Title.SettingsTip}" AutomationProperties.Name="{l10n:Tr A11y.Settings}"/>
     </StackPanel>
   </atom:Window.RightAddOn>
 
@@ -43,12 +43,12 @@
             <Grid Name="SidebarHeader" ColumnDefinitions="*,Auto,Auto">
               <atom:TextBlock Text="{l10n:Tr Sidebar.Projects}" Classes="eyebrow" VerticalAlignment="Center"/>
               <atom:Button Grid.Column="1" ButtonType="Text" SizeType="Small" Icon="{antdicons:AntDesignIconProvider Kind=FilterOutlined}"
-                           Click="FilterToggleClick" atom:ToolTip.Tip="{l10n:Tr Sidebar.FilterTip}" AutomationProperties.Name="搜索项目"/>
+                           Click="FilterToggleClick" atom:ToolTip.Tip="{l10n:Tr Sidebar.FilterTip}" AutomationProperties.Name="{l10n:Tr A11y.SearchProjects}"/>
               <atom:Button Grid.Column="2" ButtonType="Text" SizeType="Small" Icon="{antdicons:AntDesignIconProvider Kind=FolderAddOutlined}"
-                           Click="AddProjectClick" atom:ToolTip.Tip="{l10n:Tr Sidebar.AddProjectTip}" AutomationProperties.Name="添加项目目录"/>
+                           Click="AddProjectClick" atom:ToolTip.Tip="{l10n:Tr Sidebar.AddProjectTip}" AutomationProperties.Name="{l10n:Tr A11y.AddProject}"/>
             </Grid>
             <atom:LineEdit Name="ProjectFilter" IsVisible="False" SizeType="Small" IsAllowClear="True"
-                           AutomationProperties.Name="筛选项目或会话" PlaceholderText="{l10n:Tr Sidebar.FilterPlaceholder}"
+                           AutomationProperties.Name="{l10n:Tr A11y.FilterProjects}" PlaceholderText="{l10n:Tr Sidebar.FilterPlaceholder}"
                            InnerLeftContent="{antdicons:AntDesignIconProvider Kind=FilterOutlined}"
                            TextChanged="FilterChanged" KeyDown="FilterKeyDown"/>
           </Grid>
@@ -94,11 +94,11 @@
           <Grid ColumnDefinitions="*,Auto">
             <atom:TextBlock Text="{l10n:Tr Inspector.Title}" FontSize="{atom:SharedTokenResource FontSizeLG}" FontWeight="SemiBold" VerticalAlignment="Center"/>
             <atom:Button Grid.Column="1" ButtonType="Text" SizeType="Small" Icon="{antdicons:AntDesignIconProvider Kind=CloseOutlined}"
-                         Click="InspectorClick" atom:ToolTip.Tip="{l10n:Tr Inspector.CloseTip}" AutomationProperties.Name="关闭详情"/>
+                         Click="InspectorClick" atom:ToolTip.Tip="{l10n:Tr Inspector.CloseTip}" AutomationProperties.Name="{l10n:Tr A11y.CloseInspector}"/>
           </Grid>
           <atom:TextBlock Text="{l10n:Tr Inspector.EnvSection}" Classes="eyebrow"/>
           <atom:TextBlock Name="SessionDetails" Text="{l10n:Tr Inspector.Empty}" TextWrapping="Wrap" LineHeight="22" Classes="secondary"/>
-          <atom:Button Content="{l10n:Tr Inspector.Diagnose}" Click="DiagnoseClick" HorizontalAlignment="Stretch"/>
+          <atom:Button Content="{l10n:Tr Inspector.Diagnose}" Icon="{antdicons:AntDesignIconProvider Kind=MedicineBoxOutlined}" Click="DiagnoseClick" HorizontalAlignment="Stretch"/>
           <atom:TextBlock Name="DiagnosticText" TextWrapping="Wrap" LineHeight="22"/>
           <atom:Separator/>
           <atom:TextBlock Text="{l10n:Tr Inspector.GitSection}" Classes="eyebrow"/>
@@ -112,18 +112,18 @@
     <Border Grid.Row="1" Classes="status-bar">
       <Grid ColumnDefinitions="Auto,Auto,*,Auto,Auto,Auto" ColumnSpacing="6">
         <atom:Button Name="SidebarToggleButton" ButtonType="Text" SizeType="Small" Icon="{antdicons:AntDesignIconProvider Kind=MenuFoldOutlined}"
-                     Click="ToggleSidebarClick" atom:ToolTip.Tip="{l10n:Tr Status.SidebarToggleTip}" AutomationProperties.Name="切换左侧面板"/>
+                     Click="ToggleSidebarClick" atom:ToolTip.Tip="{l10n:Tr Status.SidebarToggleTip}" AutomationProperties.Name="{l10n:Tr A11y.ToggleSidebar}"/>
         <atom:Button Grid.Column="1" Name="GitStatusButton" ButtonType="Text" SizeType="Small" MaxWidth="270"
                      Icon="{antdicons:AntDesignIconProvider Kind=BranchesOutlined}"
-                     Click="GitStatusClick" atom:ToolTip.Tip="{l10n:Tr Status.GitTip}" AutomationProperties.Name="Git 状态">
+                     Click="GitStatusClick" atom:ToolTip.Tip="{l10n:Tr Status.GitTip}" AutomationProperties.Name="{l10n:Tr A11y.GitStatus}">
           <atom:TextBlock Name="GitStatusLabel" Text="{l10n:Tr Status.ReadingGit}" TextTrimming="CharacterEllipsis"/>
         </atom:Button>
         <atom:TextBlock Grid.Column="2" Name="StatusText" Text="{l10n:Tr Status.Connecting}" VerticalAlignment="Center" Classes="secondary status" TextTrimming="CharacterEllipsis"/>
         <atom:Button Grid.Column="3" Name="UpdateChip" ButtonType="Link" SizeType="Small" IsVisible="False"
                      Icon="{antdicons:AntDesignIconProvider Kind=CloudDownloadOutlined}"
-                     Click="UpdateChipClick" AutomationProperties.Name="更新状态"/>
+                     Click="UpdateChipClick" AutomationProperties.Name="{l10n:Tr A11y.UpdateStatus}"/>
         <atom:Button Grid.Column="4" Name="InspectorToggleButton" ButtonType="Text" SizeType="Small" Icon="{antdicons:AntDesignIconProvider Kind=ProfileOutlined}"
-                     Click="InspectorClick" atom:ToolTip.Tip="{l10n:Tr Status.InspectorToggleTip}" AutomationProperties.Name="切换详情面板"/>
+                     Click="InspectorClick" atom:ToolTip.Tip="{l10n:Tr Status.InspectorToggleTip}" AutomationProperties.Name="{l10n:Tr A11y.ToggleInspector}"/>
         <atom:TextBlock Grid.Column="5" Name="HostStatus" Text="{l10n:Tr Status.HostConnecting}" VerticalAlignment="Center" Classes="secondary status"/>
       </Grid>
     </Border>

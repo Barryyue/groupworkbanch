@@ -99,7 +99,7 @@ internal sealed class UpdateCoordinator
         catch (OperationCanceledException) { Stage = UpdateStage.Idle; Notify(); return Stage; }
         catch (Exception ex)
         {
-            Error = ex.Message; Stage = UpdateStage.Failed; Notify();
+            Error = Localization.Strings.FormatError(ex); Stage = UpdateStage.Failed; Notify();
             return Stage;
         }
     }
@@ -142,7 +142,7 @@ internal sealed class UpdateCoordinator
         }
         catch (Exception ex)
         {
-            Error = ex.Message; State.LastError = ex.Message; State.Save();
+            Error = Localization.Strings.FormatError(ex); State.LastError = Error; State.Save();
             Stage = UpdateStage.Failed; Notify(); return false;
         }
     }

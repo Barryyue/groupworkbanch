@@ -147,17 +147,37 @@ public static class UpdateInstaller
         var backup = Path.TrimEndingDirectorySeparator(Path.GetFullPath(backupDirectory));
         if (!Directory.Exists(install)) throw new DirectoryNotFoundException($"安装目录不存在：{install}");
         if (!Directory.Exists(staging)) throw new DirectoryNotFoundException($"暂存目录不存在：{staging}");
-        if (Directory.Exists(backup)) Directory.Delete(backup, true);
-        Directory.Move(install, backup);
+        if (Directory.Exists(backup)) RetryIo(() => Directory.Delete(backup, true));
+        if (SameVolume(install, backup) && SameVolume(staging, install))
+        {
+            RetryIo(() => Directory.Move(install, backup));
+            try
+            {
+                RetryIo(() => Directory.Move(staging, install));
+                PreserveUninstaller(backup, install);
+            }
+            catch
+            {
+                if (Directory.Exists(install)) TryDeleteDirectory(install);
+                RetryIo(() => Directory.Move(backup, install));
+                throw;
+            }
+            return;
+        }
+
+        // Cross-volume update (for example app on D:\ while %LocalAppData% is on C:\):
+        // Directory.Move fails across volumes, so back up via copy and replace in place.
+        CopyDirectory(install, backup);
         try
         {
-            Directory.Move(staging, install);
+            ReplaceDirectoryContents(staging, install);
             PreserveUninstaller(backup, install);
+            TryDeleteDirectory(staging);
         }
         catch
         {
-            if (Directory.Exists(install)) TryDeleteDirectory(install);
-            Directory.Move(backup, install);
+            try { ReplaceDirectoryContents(backup, install); }
+            catch { /* Best-effort restore when cross-volume replace fails mid-way. */ }
             throw;
         }
     }
@@ -168,12 +188,65 @@ public static class UpdateInstaller
         var install = Path.TrimEndingDirectorySeparator(Path.GetFullPath(installDirectory));
         var backup = Path.TrimEndingDirectorySeparator(Path.GetFullPath(backupDirectory));
         if (!Directory.Exists(backup)) throw new DirectoryNotFoundException($"没有可回滚的备份：{backup}");
-        if (Directory.Exists(install))
+        if (SameVolume(backup, install))
         {
-            var failed = install + ".failed-" + DateTime.Now.ToString("yyyyMMddHHmmss");
-            Directory.Move(install, failed);
+            if (Directory.Exists(install))
+            {
+                var failed = install + ".failed-" + DateTime.Now.ToString("yyyyMMddHHmmss");
+                RetryIo(() => Directory.Move(install, failed));
+            }
+            RetryIo(() => Directory.Move(backup, install));
+            return;
         }
-        Directory.Move(backup, install);
+
+        ReplaceDirectoryContents(backup, install);
+        TryDeleteDirectory(backup);
+    }
+
+    private static bool SameVolume(string left, string right) => string.Equals(
+        Path.GetPathRoot(Path.GetFullPath(left)),
+        Path.GetPathRoot(Path.GetFullPath(right)),
+        OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal);
+
+    private static void RetryIo(Action action)
+    {
+        const int maxAttempts = 10;
+        for (var attempt = 1; ; attempt++)
+        {
+            try { action(); return; }
+            catch (Exception ex) when (attempt < maxAttempts && (ex is IOException or UnauthorizedAccessException))
+            {
+                Thread.Sleep(200);
+            }
+        }
+    }
+
+    private static void CopyDirectory(string source, string destination)
+    {
+        Directory.CreateDirectory(destination);
+        foreach (var dir in Directory.EnumerateDirectories(source, "*", SearchOption.AllDirectories))
+        {
+            Directory.CreateDirectory(Path.Combine(destination, Path.GetRelativePath(source, dir)));
+        }
+        foreach (var file in Directory.EnumerateFiles(source, "*", SearchOption.AllDirectories))
+        {
+            var target = Path.Combine(destination, Path.GetRelativePath(source, file));
+            Directory.CreateDirectory(Path.GetDirectoryName(target)!);
+            RetryIo(() => File.Copy(file, target, overwrite: true));
+        }
+    }
+
+    private static void ReplaceDirectoryContents(string source, string destination)
+    {
+        if (Directory.Exists(destination))
+        {
+            foreach (var entry in Directory.EnumerateFileSystemEntries(destination))
+            {
+                if (Directory.Exists(entry)) RetryIo(() => Directory.Delete(entry, true));
+                else RetryIo(() => File.Delete(entry));
+            }
+        }
+        CopyDirectory(source, destination);
     }
 
     /// <summary>Copies "unins*" from the previous installation into the new one.</summary>

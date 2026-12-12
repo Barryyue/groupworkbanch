@@ -39,9 +39,9 @@ internal abstract class UpdateWindowBase : Window
         Body.Children.Add(row);
     }
 
-    protected static Button FlatButton(string label) => new() { Content = label };
+    protected static Button DefaultButton(string label) => new() { Content = label };
 
-    protected static Button AccentButton(string label) => new() { Content = label, ButtonType = ButtonType.Primary };
+    protected static Button PrimaryButton(string label) => new() { Content = label, ButtonType = ButtonType.Primary };
 }
 
 /// <summary>
@@ -73,9 +73,9 @@ internal sealed class UpdateDownloadWindow : UpdateWindowBase
         stats.Children.Add(_percent); Grid.SetColumn(_detail, 1); stats.Children.Add(_detail);
         Body.Children.Add(stats);
         Body.Children.Add(_note);
-        _background = FlatButton(Localization.Strings.T("Updates.Background"));
+        _background = DefaultButton(Localization.Strings.T("Updates.Background"));
         _background.Click += (_, _) => Hide();
-        var cancel = FlatButton(Localization.Strings.T("Updates.Cancel"));
+        var cancel = DefaultButton(Localization.Strings.T("Updates.Cancel"));
         cancel.Click += (_, _) => { _coordinator.CancelDownload(); Hide(); };
         AddActions(_background, cancel);
         AddHandler(KeyDownEvent, (_, e) =>
@@ -149,7 +149,7 @@ internal sealed class UpdateInstallWindow : UpdateWindowBase
         Body.Children.Add(_bar);
         Body.Children.Add(_step);
         Body.Children.Add(_error);
-        _close = FlatButton(Localization.Strings.T("Dialog.Close"));
+        _close = DefaultButton(Localization.Strings.T("Dialog.Close"));
         _close.IsVisible = false;
         _close.Click += (_, _) => Close();
         AddActions(_close);
@@ -175,7 +175,7 @@ internal sealed class UpdateInstallWindow : UpdateWindowBase
                 _step.Text = value.Step;
                 _bar.Value = Math.Clamp(value.Value, 0, 1);
             });
-            var success = await UpdateRunner.ApplyAsync(_plan, progress);
+            var (success, error) = await UpdateRunner.ApplyDetailedAsync(_plan, progress);
             if (success)
             {
                 _step.Text = Localization.Strings.T("Updates.InstallDone");
@@ -186,13 +186,14 @@ internal sealed class UpdateInstallWindow : UpdateWindowBase
             }
             else
             {
-                ShowFailure(Localization.Strings.T("Updates.InstallFailed"));
+                var summary = Localization.Strings.T("Updates.InstallFailed");
+                ShowFailure(string.IsNullOrWhiteSpace(error) ? summary : $"{summary}\n{error}");
             }
         }
         catch (Exception ex)
         {
             Serilog.Log.Error(ex, "Applying the update failed");
-            ShowFailure(ex.Message);
+            ShowFailure(Localization.Strings.FormatError(ex));
         }
         finally { _running = false; }
     }

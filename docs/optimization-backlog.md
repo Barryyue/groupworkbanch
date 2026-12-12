@@ -62,6 +62,18 @@
 | **TF-P2-5** | 快捷键自定义 | — | 2–3 天 | 已完成 |
 | **TF-P2-6** | WT 快捷键 1:1 补齐 | P2-5 | 1 天 | 已完成 |
 
+### P3 —— 0.2.0 之后体验与工程强化（明细见 §10）
+
+| ID | 任务 | 依赖 | 预估 | 状态 |
+|---|---|---|---|---|
+| **TF-P3-1** | `termfold` CLI 随发布包分发与一键 PATH 集成 | TF-P1-1 | 0.5–1 天 | 已完成 |
+| **TF-P3-2** | 设置弹窗 AtomUI `TabControl` 分组重构 | — | 0.5–1 天 | 已完成 |
+| **TF-P3-3** | 底层异常错误码映射与无障碍标签全面三语化 | — | 0.5 天 | 已完成 |
+| **TF-P3-4** | NativeAOT 默认化评估与三平台 CI 验证 | — | 1–2 天 | 待开始 |
+| **TF-P3-5** | `MainWindow.*.cs` 界面组件解耦（独立 AtomUI 控件） | — | 2–3 天 | 待开始 |
+| **TF-P0-4（收口）** | 中文 IME 真机候选窗定位验收与 `CaretBounds` 桥接 | — | 0.5–1 天 | 待验收 |
+| **TF-Q-8（闭环）** | CI 私钥离线签发清单与内置公钥验签闭环 + 安装包签名 | — | 1–2 天 | 待收口 |
+
 ### 工程质量（2026-12-12 代码审查发现，明细见 §9）
 
 | ID | 主题 | 依赖 | 成本 | 状态 |
@@ -298,6 +310,7 @@ remediation-plan.md            历史问题清单（P0–P3，部分已并入本
 |---|---|
 | 2026-12-10 | 建立。从 [competitive-deep-dive.md §7](competitive-deep-dive.md) 迁入 17 项（P0×4、P1×7、P2×6），补齐产品原则、DoD、迭代节奏与版本映射 |
 | 2026-12-12 | 基于 `a74dbba`（0.1.0-preview.6）做代码审查，新增工程质量项 TF-Q-1 ~ TF-Q-12（§9）。另发现：P0-2 的 OSC 0/2 标题解析已在 Host 落地（`SessionInfo.OscTitle`），其余部分未动 |
+| 2026-12-12 | `0.2.0` 发布后补充后续强化与优化详细实现方案（§10：TF-P3-1 ~ TF-P3-5，以及 TF-P0-4 真机 IME 验收与 TF-Q-8 签名闭环） |
 
 ---
 
@@ -336,3 +349,118 @@ remediation-plan.md            历史问题清单（P0–P3，部分已并入本
 | **TF-Q-10** | `.research-git/`（4.9 MB，108 个文件）、`.radar/`、`.research-readme/` 都在 Git 里（`16235ab`），但 `a0eea1f` 的提交说明写的是"研究原始材料进忽略清单"，`.gitignore` 中也确实没有这几个目录。说明与实际不符，而且每次克隆都要下载这些文件 | 明确一种做法：要么移到单独的仓库或 Release 附件，再加入 `.gitignore` 并 `git rm --cached`；要么保留，但修正文档里的说法 | 新克隆的仓库不包含这些原始材料，或者文档和实际一致 |
 | **TF-Q-11** | 本文第 2–4 节的所有代码链接都指向 `src/Workbench.*`，`d560a84` 改名后这些链接已全部失效；§6.3 的版本映射和 [roadmap.md](roadmap.md) 仍写着"当前源码 preview.2"，而 `version.json` 已经是 `0.1.0-preview.6`，P0 的目标版本 preview.3 早已过去 | 批量把路径替换为 `TermFold.*` 并重新核对行号；按实际节奏把 P0/P1 的目标版本顺延；在 roadmap 中补上 preview.3~6 的实际内容（例如自更新） | 文档中的链接都能打开；roadmap 中的当前版本与 `version.json` 一致 |
 | **TF-Q-12** | 零散问题：① 两处语句被合并到同一行（[SessionHost/Program.cs:29](../src/TermFold.SessionHost/Program.cs#L29)、[HostedSession.cs:169](../src/TermFold.SessionHost/HostedSession.cs#L169)），容易误读；② `_pty.Dispose()` 在读循环的 finally 和 `ReleaseAsync` 中各调用一次；③ `LoadState` 每处理一条记录都重新调用一次 `GetEnvironmentVariables()`（[Program.cs:87](../src/TermFold.SessionHost/Program.cs#L87)）；④ `delete` 中对 `_restarting` 的检查实际上不会成立，因为 `restart` 全程持有 `_management` 锁 | 一次性清理 | `dotnet build` 无新增警告，冒烟测试通过 |
+
+---
+
+## 10. 0.2.0 后续强化与优化详细实现方案
+
+> 背景：`0.2.0` 已完成 AtomUI 6.3.3 迁移、Protocol v2、状态中心、CLI 控制面、注意力收件箱、布局快照、广播输入、三语本地化与 NativeAOT 基准验证。以下为发布后梳理出的高价值体验、安全与工程可维护性强化项。
+
+### 10.1 TF-P3-1：`termfold` CLI 随发布包分发与一键 PATH 集成
+
+- **目标**：让用户安装或解压 TermFold Desktop 后即可直接在终端中运行 `termfold list` / `termfold integration install`，无需手动构建 `TermFold.Cli`。
+- **现状与问题**：
+  - [TermFold.Desktop.csproj](../src/TermFold.Desktop/TermFold.Desktop.csproj) 的 `CopySessionHost` / `PublishSessionHost` 与 [publish.ps1](../scripts/publish.ps1) 目前仅随主程序打包 `TermFold.SessionHost`，未包含 [TermFold.Cli.csproj](../src/TermFold.Cli/TermFold.Cli.csproj)。
+  - 安装包脚本 [installer.iss](../scripts/installer.iss) 未写入 CLI 到 `PATH` 的选项，非安装版（便携包）用户也没有图形化注册入口。
+- **改动文件**：
+  - [src/TermFold.Desktop/TermFold.Desktop.csproj](../src/TermFold.Desktop/TermFold.Desktop.csproj)
+  - [scripts/publish.ps1](../scripts/publish.ps1)
+  - [scripts/installer.iss](../scripts/installer.iss)
+  - [src/TermFold.Desktop/MainWindow.Settings.cs](../src/TermFold.Desktop/MainWindow.Settings.cs) 与 `Strings.cs`
+- **分步实现方案**：
+  1. **MSBuild 与发布脚本联动**：在 `TermFold.Desktop.csproj` 参照 `PublishSessionHost` 增加 `PublishCli` Target，并在 `scripts/publish.ps1` 发布 `TermFold.Cli`（生成 `termfold.exe` / `termfold` 到桌面发布根目录或 `cli/` 子目录，注意共享依赖去重以控制包体积）。
+  2. **安装器 PATH 选项**：在 `scripts/installer.iss` 的 `[Tasks]` 增加默认勾选的 `addtopath` 任务，安装时写入 `HKCU\Environment\Path` 并发送 `WM_SETTINGCHANGE` 广播，卸载时精准移除自身目录条目。
+  3. **设置页一键集成**：在设置弹窗「工具与更新」区域增加「将 `termfold` CLI 加入用户 PATH」按钮与状态检测（检测当前 `Path` 是否已包含 CLI 所在目录；Windows 修改用户级环境变量并广播，macOS/Linux 提供 `~/.local/bin/termfold` 软链接或复制命令提示）。
+- **验收标准**：
+  - 全新安装或运行 `publish.ps1` 产物后，同级目录存在可执行的 `termfold`；
+  - 点击设置页注册按钮或勾选安装器任务后，新开 PowerShell / 终端可直接执行 `termfold list --json` 并返回当前会话。
+
+### 10.2 TF-P3-2：设置弹窗 AtomUI `TabControl` 分组重构
+
+- **目标**：消除设置弹窗单页过长的问题，按心智模型分组并统一使用 AtomUI `TabControl`。
+- **现状与问题**：[MainWindow.Settings.cs](../src/TermFold.Desktop/MainWindow.Settings.cs) 将外观、语言、终端字体与渲染、环境/代理、工具预设、快捷键、配置导入导出、更新通道全部堆在同一个纵向 `ScrollViewer` 中，首屏需要多次滚动才能找到目标项。
+- **改动文件**：
+  - [src/TermFold.Desktop/MainWindow.Settings.cs](../src/TermFold.Desktop/MainWindow.Settings.cs)
+  - `src/TermFold.Data/Strings.cs`（补充 4 个 Tab 标题的三语 Key）
+- **分步实现方案**：
+  1. 在 `SettingsDialog` 内容区引入 AtomUI `TabControl`（Card 或 Line 风格，统一高度并保留底部的「重置 / 取消 / 保存」公共操作栏）。
+  2. 拆分为 4 个标签页：
+     - **外观与语言**：界面语言（简/繁/En）、主题（Dark/Light）、终端配色、字体、字号、背景透明度、窗体材质。
+     - **终端**：光标样式、回滚行数、软件渲染回退、快捷键说明与「自定义快捷键...」入口。
+     - **会话与恢复**：全局代理、全局环境变量、Session 退出与恢复默认行为、CLI `PATH` 集成状态。
+     - **工具与更新**：工具预设管理、命令模板入口、配置导入/导出、打开配置目录、版本与更新通道设置。
+  3. 保持所有字段绑定与 `Save` 原子校验逻辑不变，并在切换 Tab 时保持表单输入状态。
+- **验收标准**：
+  - `verify-ui.ps1` 中原有设置弹窗读取/保存校验全部通过；
+  - 三种语言下 4 个 Tab 标题与内部控件无截断、无溢出。
+
+### 10.3 TF-P3-3：底层异常错误码映射与无障碍标签全面三语化
+
+- **目标**：消灭界面上残余的英文异常直出与未翻译的辅助功能（Automation）标签。
+- **现状与问题**：
+  - [UpdateService.cs](../src/TermFold.Desktop/UpdateService.cs)、[UpdateRunner.cs](../src/TermFold.Desktop/UpdateRunner.cs) 与部分 `SessionClient` 异常路径仍直接把 `ex.Message` 展示给用户，在中文界面下会出现中英混杂的底层堆栈/网络英文提示。
+  - [MainWindow.axaml](../src/TermFold.Desktop/MainWindow.axaml) 中部分静态 `AutomationProperties.Name` / `ToolTip.Tip` 仍使用英文硬编码，未随语言切换动态绑定。
+- **改动文件**：
+  - [src/TermFold.Desktop/UpdateService.cs](../src/TermFold.Desktop/UpdateService.cs)
+  - [src/TermFold.Desktop/UpdateRunner.cs](../src/TermFold.Desktop/UpdateRunner.cs)
+  - `src/TermFold.Desktop/SessionClient.cs`（及 ErrorCodes 映射表）
+  - [src/TermFold.Desktop/MainWindow.axaml](../src/TermFold.Desktop/MainWindow.axaml) & [MainWindow.axaml.cs](../src/TermFold.Desktop/MainWindow.axaml.cs)
+  - `src/TermFold.Data/Strings.cs`
+- **分步实现方案**：
+  1. 梳理 `UpdateService`（清单下载超时、SHA256 校验失败、签名验签失败、安装包校验失败）、`UpdateRunner`（权限/进程占用/回滚失败）及 `SessionClient`（命名管道连接超时、协议版本不匹配）等异常分支，统一映射到结构化错误码 `ErrorCodes.*` 并附带详情摘要（调试详情可折叠或记入日志）。
+  2. 在 `Strings.cs` 为每个错误码补充 `zh-CN` / `zh-TW` / `en-US` 文案，UI 层统一通过 `Strings.Get(...)` 渲染。
+  3. 扫描 `MainWindow.axaml` 所有硬编码英文 `AutomationProperties.Name`，改为在代码后置或本地化刷新方法中统一绑定，并加入 `verify-ui.ps1` 断言检查语言切换后的控件无障碍名称。
+- **验收标准**：
+  - 模拟网络超时、清单签名篡改、Host 协议不匹配时，横幅/弹窗均展示对应当前语言的友好错误提示；
+  - 切换简/繁/英后，检查主窗口按钮 `AutomationProperties.Name` 与页面文本 100% 匹配目标语言。
+
+### 10.4 TF-P3-4：NativeAOT 默认化评估与三平台 CI 验证
+
+- **目标**：在验证无反射/裁剪回归的前提下，评估将 `win-x64` / `linux-x64` / `osx-arm64` 正式发布包切换为 NativeAOT 构建，释放启动与内存红利。
+- **实测基准对比（`0.2.0` Windows `win-x64` 本机实测）**：
+  - **JIT Release**（`artifacts/perf/run-20261212-113237`）：首帧 `2238 ms`、就绪 `4149 ms`、总 WorkingSet `312 MB`（Desktop `270 MB` + Host `42 MB`）、空闲 CPU `0.29%`（单核 `3.44%`）。
+  - **NativeAOT**（`artifacts/perf/aot-20261212-115015`）：首帧 **`522 ms`**（提速 ~76.7%）、就绪 **`2028 ms`**（提速 ~51.1%）、总 WorkingSet **`242.4 MB`**（降低 ~22.3%，Desktop `221.3 MB` + Host `21.1 MB`）、空闲 CPU **`0.08%`**（单核 `0.94%`）。
+- **风险与待办**：
+  - `Serilog` 在 AOT 裁剪时存在 `IL2104` 警告，需确认无动态反射配置依赖（或替换为 source-generated 日志写入 / `rd.xml` 显式保留）。
+  - 需在 Linux 与 macOS 环境验证 Avalonia + AtomUI + `TermFold.SessionHost` 的 AOT 编译与运行。
+- **改动文件**：
+  - [src/TermFold.Desktop/TermFold.Desktop.csproj](../src/TermFold.Desktop/TermFold.Desktop.csproj)
+  - `src/TermFold.SessionHost/TermFold.SessionHost.csproj`
+  - [.github/workflows/release.yml](../.github/workflows/release.yml)
+- **分步实现方案**：
+  1. 清理 `Serilog` 的 `IL2104` 警告（确认不使用 `ReadFrom.Configuration` 等反射路径，或在 `rd.xml` 锁定所需类型）。
+  2. 在 CI 中新增可选/并行矩阵跑通 `win-x64`、`linux-x64`、`osx-arm64` 的 `PublishAot=true` 构建，并运行 `TermFold.Smoke` + `verify-ui.ps1`。
+  3. 验证全量通过后，将 `publish.ps1` 与 `release.yml` 的正式发布默认参数切向 NativeAOT（保留开关以便应急回退 JIT）。
+- **验收标准**：
+  - 三平台 AOT 构建 0 错误通过，冒烟测试与 UI 验收全绿；
+  - Windows AOT 发布包实测冷启动首帧 ≤ 700 ms、总 WorkingSet ≤ 260 MB。
+
+### 10.5 TF-P3-5：`MainWindow.*.cs` 界面组件解耦（独立 AtomUI 控件）
+
+- **目标**：降低 `MainWindow` 局部类膨胀，提升 UI 可维护性与单控件独立测试能力。
+- **现状与问题**：[MainWindow.axaml.cs](../src/TermFold.Desktop/MainWindow.axaml.cs) 及其 `partial` 文件（`MainWindow.Workspaces.cs`、`MainWindow.Panes.cs`、`MainWindow.Chrome.cs`、`MainWindow.Settings.cs` 等）以命令式 C# 直接拼装大量界面树，导致局部状态共享耦合、文件过长。
+- **改动文件**：
+  - 新建 `src/TermFold.Desktop/Controls/SidebarPanel.axaml(.cs)`
+  - 新建 `src/TermFold.Desktop/Controls/TerminalPaneView.axaml(.cs)`
+  - [src/TermFold.Desktop/MainWindow.Workspaces.cs](../src/TermFold.Desktop/MainWindow.Workspaces.cs)
+  - [src/TermFold.Desktop/MainWindow.Panes.cs](../src/TermFold.Desktop/MainWindow.Panes.cs)
+  - [src/TermFold.Desktop/MainWindow.Verification.cs](../src/TermFold.Desktop/MainWindow.Verification.cs)
+- **分步实现方案**：
+  1. 先抽离 **SidebarPanel**：封装「需要你 · N」注意力收件箱、项目树、工作区列表与快速操作按钮，通过强类型事件/命令回调与 `MainWindow` 通信（如 `WorkspaceSelected`、`ProjectActionRequested`）。
+  2. 再抽离 **TerminalPaneView**：封装单个终端窗格头部（会话状态徽标、OSC 标题、分屏/关闭/详情按钮）、`TerminalControl` 宿主与状态横幅。
+  3. 保持 `AutomationProperties.Name` 与公共查找接口不变，确保 `MainWindow.Verification.cs` 无需大规模重写即可通过全部 64 项 UI 验收。
+- **验收标准**：
+  - 抽离后 `MainWindow.*.cs` 总代码量明显下降且职责清晰；
+  - `verify-ui.ps1` 与 NativeAOT 构建均无回归。
+
+### 10.6 既有关键收口项（TF-P0-4 真机 IME 验收 & TF-Q-8 CI 签名闭环）
+
+1. **TF-P0-4（真机 IME 候选窗定位验收与 `CaretBounds` 桥接）**：
+   - **现状**：UI 自动化验证已覆盖基本输入路径，但 `TerminalControl` 在微软拼音/五笔、搜狗输入法及 macOS 拼音下的真实候选窗锚点位置仍需真机核验。
+   - **落地步骤**：在 Windows/macOS 真机连续测试半屏/分屏/高 DPI 缩放（125%/150%/200%）下的中文 IME 候选窗位置；若候选窗漂移到窗口左上角，则在 `TerminalControl` 宿主的 `TextInputMethodClient` 代理中实现 `CursorRectangle` 映射（按当前终端行/列坐标与字体行高换算像素矩形并触发 `CursorRectangleChanged`）。
+2. **TF-Q-8（CI 私钥离线签发清单与内置公钥验签闭环 + 安装包签名）**：
+   - **现状**：客户端已实现 ECDSA 清单验签逻辑，但 CI 侧生成清单与发布签名尚未接入私钥。
+   - **落地步骤**：
+     1. 生成离线 ECDSA P-256 签名密钥对，将公钥常量内置到客户端（`UpdateService`），私钥存入 GitHub Actions Secret（`UPDATE_SIGNING_PRIVATE_KEY`）。
+     2. 在 [scripts/create-channel-manifest.ps1](../scripts/create-channel-manifest.ps1) 与 [.github/workflows/release.yml](../.github/workflows/release.yml) 中读取私钥对规范化后的清单摘要签发 `signature`，未配置私钥时仅允许在非正式预览/本地构建跳过或显式告警。
+     3. （后续）接入 Windows Authenticode 证书与 macOS Developer ID / Notarization 凭据，消除 SmartScreen 与 Gatekeeper 拦截。

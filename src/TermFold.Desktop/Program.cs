@@ -53,7 +53,8 @@ internal static class Program
             return;
         }
         Directory.CreateDirectory(DataDirectory);
-        Log.Logger = new LoggerConfiguration().WriteTo.File(Path.Combine(DataDirectory, "logs", "desktop-.log"),
+        var logPath = UpdatePlan is { LogPath.Length: > 0 } updatePlan ? updatePlan.LogPath : Path.Combine(DataDirectory, "logs", "desktop-.log");
+        Log.Logger = new LoggerConfiguration().WriteTo.File(logPath,
             rollingInterval: RollingInterval.Day, retainedFileCountLimit: 7).CreateLogger();
 
         try { BuildAvaloniaApp().StartWithClassicDesktopLifetime(args); }

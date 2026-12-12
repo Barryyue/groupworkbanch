@@ -143,9 +143,10 @@ public sealed partial class MainWindow : Window
         catch(Exception ex)
         {
             C<TextBlock>("HostStatus").Text = Localization.Strings.T("Status.HostLost");
-            if (ex.Message.Contains("Unsupported host protocol", StringComparison.OrdinalIgnoreCase))
+            if (ex is SessionException { Code: TermFold.Protocol.ErrorCodes.ProtocolMismatch }
+                || ex.Message.Contains("Unsupported host protocol", StringComparison.OrdinalIgnoreCase))
             {
-                Notice(Localization.Strings.F("Host.ProtocolMismatch", ex.Message),
+                Notice(Localization.Strings.F("Host.ProtocolMismatch", Localization.Strings.FormatError(ex)),
                     Localization.Strings.T("Host.RestartBtn"),
                     async () =>
                     {
@@ -624,7 +625,7 @@ public sealed partial class MainWindow : Window
         var name = Path.GetFileName(trimmed);
         return string.IsNullOrWhiteSpace(name) ? project.Name : name;
     }
-    private void ShowError(Exception ex) { Log.Error(ex,"Operation failed"); Notice(ex.Message,true); }
+    private void ShowError(Exception ex) { Log.Error(ex, "Operation failed"); Notice(Localization.Strings.FormatError(ex), true); }
     private async Task Guard(Func<Task> action) { try { await action(); } catch(Exception ex) { ShowError(ex); } }
     private void FilterChanged(object? sender, TextChangedEventArgs e) => RenderNavigation();
     private void ClearProjectFilterClick(object? sender, RoutedEventArgs e)

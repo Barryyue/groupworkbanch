@@ -80,5 +80,12 @@
       <Setter Property="Foreground" Value="{atom:SharedTokenResource ColorPrimary}"/>
       <Setter Property="Background" Value="{atom:SharedTokenResource ColorPrimaryBg}"/>
     </Style>
+
+    <!-- Keep right-click menus sized to their items rather than stretching to the host control or window width. -->
+    <Style Selector="atom|ContextMenu">
+      <Setter Property="HorizontalAlignment" Value="Left"/>
+      <Setter Property="MinWidth" Value="160"/>
+      <Setter Property="MaxWidth" Value="280"/>
+    </Style>
   </Application.Styles>
 </Application>

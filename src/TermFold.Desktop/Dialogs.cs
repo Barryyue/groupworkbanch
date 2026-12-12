@@ -11,6 +11,62 @@ using Avalonia.Media;
 namespace TermFold.Desktop;
 
 /// <summary>
+/// A reusable vertical AtomUI <see cref="Form" /> section with trailing non-form controls, shared by
+/// <see cref="FormDialog" /> and tabbed pages inside a dialog.
+/// </summary>
+internal sealed class FormSection
+{
+    public Form Fields { get; } = new()
+    {
+        FormLayout = FormLayout.Vertical, IsShowColon = false, RequiredMark = FormRequiredMark.Hidden
+    };
+    private readonly StackPanel _extraContent = new() { Spacing = 10 };
+    public Control Root { get; }
+
+    public FormSection()
+    {
+        Root = new StackPanel { Spacing = 12, Children = { Fields, _extraContent } };
+    }
+
+    /// <summary>Adds any control as its own row of the form.</summary>
+    public T Add<T>(T content) where T : Control
+    {
+        // AtomUI FormItem requires its Content to implement IFormItemAware; layout containers
+        // (StackPanel, ScrollViewer, TabControl) go into _extraContent below the form, preserving order once started.
+        if (content is IFormItemAware && _extraContent.Children.Count == 0)
+        {
+            Fields.Items.Add(new FormItem { Content = content });
+        }
+        else
+        {
+            _extraContent.Children.Add(content);
+        }
+        return content;
+    }
+
+    /// <summary>A labelled text field; <paramref name="multiline" /> gives a growing <see cref="TextArea" />.</summary>
+    public TextBox Text(string label, string? value = null, string? hint = null, bool multiline = false)
+    {
+        TextBox input = multiline
+            ? new TextArea { Text = value ?? "", PlaceholderText = hint, MinLines = 3, MaxLines = 8, IsAutoSize = true }
+            : new LineEdit { Text = value ?? "", PlaceholderText = hint };
+        Fields.Items.Add(new FormItem { LabelText = label, Content = input });
+        return input;
+    }
+
+    public ChoiceField Select(string label, IEnumerable<string> items, int index = 0)
+    {
+        var field = new ChoiceField(items, index);
+        Fields.Items.Add(new FormItem { LabelText = label, Content = field.Control });
+        return field;
+    }
+
+    public CheckBox Check(string label, bool value) => Add(new CheckBox { Content = label, IsChecked = value });
+
+    public void Note(string text) => Add(new TextBlock { Text = text, TextWrapping = TextWrapping.Wrap, Classes = { "secondary", "status" } });
+}
+
+/// <summary>
 /// A modal form window built from AtomUI parts: an <see cref="AtomUI.Desktop.Controls.Window" /> for the frame and
 /// title bar (only the close caption is shown), a vertical <see cref="Form" /> for the fields and a footer with the
 /// primary and secondary actions. The save callback runs before the window closes; an exception it throws keeps the
@@ -18,12 +74,10 @@ namespace TermFold.Desktop;
 /// </summary>
 internal sealed class FormDialog : Window
 {
-    public Form Fields { get; } = new()
-    {
-        FormLayout = FormLayout.Vertical, IsShowColon = false, RequiredMark = FormRequiredMark.Hidden
-    };
+    private readonly FormSection _rootSection = new();
+    public Form Fields => _rootSection.Fields;
+    private AtomUI.Desktop.Controls.TabControl? _tabs;
     private readonly Alert _error = new() { Type = AlertType.Error, IsShowIcon = true, IsVisible = false };
-    private readonly StackPanel _extraContent = new() { Spacing = 10 };
     private readonly StackPanel _actions = new() { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Spacing = 8 };
     private readonly Control _actionBar;
     /// <summary>Lets a child dialog consume Escape (for example while recording a shortcut).</summary>
@@ -62,49 +116,39 @@ internal sealed class FormDialog : Window
             Children = { new Separator(), _error, _actions }
         };
         var shell = new Grid { RowDefinitions = new RowDefinitions("*,Auto") };
-        var body = new StackPanel { Spacing = 12, Children = { Fields, _extraContent } };
-        shell.Children.Add(new ScrollViewer { Content = new Border { Padding = new Thickness(24, 12, 24, 8), Child = body }, MaxHeight = 680 });
+        shell.Children.Add(new ScrollViewer { Content = new Border { Padding = new Thickness(24, 12, 24, 8), Child = _rootSection.Root }, MaxHeight = 680 });
         Grid.SetRow(_actionBar, 1);
         shell.Children.Add(_actionBar);
         Content = shell;
     }
 
-    /// <summary>Adds any control as its own row of the form.</summary>
-    public T Add<T>(T content) where T : Control
+    public FormSection AddTab(string header)
     {
-        // AtomUI FormItem requires its Content to implement IFormItemAware; layout containers
-        // (StackPanel, ScrollViewer) go into _extraContent below the form, preserving order once started.
-        if (content is IFormItemAware && _extraContent.Children.Count == 0)
+        if (_tabs is null)
         {
-            Fields.Items.Add(new FormItem { Content = content });
+            _tabs = new AtomUI.Desktop.Controls.TabControl();
+            _rootSection.Add(_tabs);
         }
-        else
+        var section = new FormSection();
+        _tabs.Items.Add(new AtomUI.Desktop.Controls.TabItem
         {
-            _extraContent.Children.Add(content);
-        }
-        return content;
+            Header = header,
+            Content = new Border { Padding = new Thickness(0, 8, 0, 0), Child = section.Root }
+        });
+        return section;
     }
+
+    /// <summary>Adds any control as its own row of the form.</summary>
+    public T Add<T>(T content) where T : Control => _rootSection.Add(content);
 
     /// <summary>A labelled text field; <paramref name="multiline" /> gives a growing <see cref="TextArea" />.</summary>
-    public TextBox Text(string label, string? value = null, string? hint = null, bool multiline = false)
-    {
-        TextBox input = multiline
-            ? new TextArea { Text = value ?? "", PlaceholderText = hint, MinLines = 3, MaxLines = 8, IsAutoSize = true }
-            : new LineEdit { Text = value ?? "", PlaceholderText = hint };
-        Fields.Items.Add(new FormItem { LabelText = label, Content = input });
-        return input;
-    }
+    public TextBox Text(string label, string? value = null, string? hint = null, bool multiline = false) => _rootSection.Text(label, value, hint, multiline);
 
-    public ChoiceField Select(string label, IEnumerable<string> items, int index = 0)
-    {
-        var field = new ChoiceField(items, index);
-        Fields.Items.Add(new FormItem { LabelText = label, Content = field.Control });
-        return field;
-    }
+    public ChoiceField Select(string label, IEnumerable<string> items, int index = 0) => _rootSection.Select(label, items, index);
 
-    public CheckBox Check(string label, bool value) => Add(new CheckBox { Content = label, IsChecked = value });
+    public CheckBox Check(string label, bool value) => _rootSection.Check(label, value);
 
-    public void Note(string text) => Add(new TextBlock { Text = text, TextWrapping = TextWrapping.Wrap, Classes = { "secondary", "status" } });
+    public void Note(string text) => _rootSection.Note(text);
 
     public void Actions(Func<Task> save, string? label = null, Func<Task>? reset = null)
     {
@@ -158,7 +202,7 @@ internal sealed class FormDialog : Window
 
     private void ShowError(Exception ex)
     {
-        _error.Message = ex.Message;
+        _error.Message = Localization.Strings.FormatError(ex);
         _error.IsVisible = true;
     }
 

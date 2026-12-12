@@ -28,6 +28,7 @@ UninstallDisplayName=TermFold
 UninstallDisplayIcon={app}\TermFold.exe
 CloseApplications=yes
 CloseApplicationsFilter=TermFold.exe,TermFold.SessionHost.exe,Workbench.SessionHost.exe,OpenConsole.exe
+ChangesEnvironment=yes
 #if Runtime == "win-arm64"
 ArchitecturesAllowed=arm64
 ArchitecturesInstallIn64BitMode=arm64
@@ -48,6 +49,7 @@ Name: "{group}\TermFold"; Filename: "{app}\TermFold.exe"; IconFilename: "{app}\T
 Name: "{autodesktop}\TermFold"; Filename: "{app}\TermFold.exe"; IconFilename: "{app}\TermFold.exe"; Tasks: desktopicon
 [Tasks]
 Name: desktopicon; Description: "Create a desktop shortcut"; Flags: unchecked
+Name: addtopath; Description: "Add termfold CLI to user PATH"; Flags: checkedonce
 [Run]
 Filename: "{app}\TermFold.exe"; Description: "Launch TermFold"; Flags: nowait postinstall skipifsilent unchecked
 
@@ -117,4 +119,67 @@ end;
 function InitializeUninstall(): Boolean;
 begin
   Result := StopInstalledHost(False);
+end;
+
+function PathContainsEntry(const PathValue, Entry: String): Boolean;
+var
+  NormalizedPath, NormalizedEntry: String;
+begin
+  NormalizedPath := ';' + Lowercase(PathValue) + ';';
+  NormalizedEntry := ';' + Lowercase(RemoveBackslashUnlessRoot(Entry)) + ';';
+  Result := Pos(NormalizedEntry, NormalizedPath) > 0;
+  if not Result then begin
+    NormalizedEntry := ';' + Lowercase(AddBackslash(Entry)) + ';';
+    Result := Pos(NormalizedEntry, NormalizedPath) > 0;
+  end;
+end;
+
+procedure AddCliToUserPath();
+var
+  CurrentPath, CliDir: String;
+begin
+  CliDir := ExpandConstant('{app}\cli');
+  if not RegQueryStringValue(HKEY_CURRENT_USER, 'Environment', 'Path', CurrentPath) then
+    CurrentPath := '';
+  if PathContainsEntry(CurrentPath, CliDir) then Exit;
+  if (CurrentPath <> '') and (Copy(CurrentPath, Length(CurrentPath), 1) <> ';') then
+    CurrentPath := CurrentPath + ';';
+  RegWriteExpandStringValue(HKEY_CURRENT_USER, 'Environment', 'Path', CurrentPath + CliDir);
+end;
+
+procedure RemoveCliFromUserPath();
+var
+  CurrentPath, CliDir, UpdatedPath, Segment: String;
+  P: Integer;
+begin
+  if not RegQueryStringValue(HKEY_CURRENT_USER, 'Environment', 'Path', CurrentPath) then Exit;
+  CliDir := Lowercase(RemoveBackslashUnlessRoot(ExpandConstant('{app}\cli')));
+  UpdatedPath := '';
+  while CurrentPath <> '' do begin
+    P := Pos(';', CurrentPath);
+    if P > 0 then begin
+      Segment := Copy(CurrentPath, 1, P - 1);
+      Delete(CurrentPath, 1, P);
+    end else begin
+      Segment := CurrentPath;
+      CurrentPath := '';
+    end;
+    if (Segment <> '') and (Lowercase(RemoveBackslashUnlessRoot(Segment)) <> CliDir) then begin
+      if UpdatedPath <> '' then UpdatedPath := UpdatedPath + ';';
+      UpdatedPath := UpdatedPath + Segment;
+    end;
+  end;
+  RegWriteExpandStringValue(HKEY_CURRENT_USER, 'Environment', 'Path', UpdatedPath);
+end;
+
+procedure CurStepChanged(CurStep: TSetupStep);
+begin
+  if (CurStep = ssPostInstall) and WizardIsTaskSelected('addtopath') then
+    AddCliToUserPath();
+end;
+
+procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
+begin
+  if CurUninstallStep = usPostUninstall then
+    RemoveCliFromUserPath();
 end;

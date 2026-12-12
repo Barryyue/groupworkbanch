@@ -46,18 +46,56 @@ internal static class Strings
         ApplyResources(app ?? Application.Current);
     }
 
+    private static Avalonia.Controls.ResourceDictionary? _l10nDictionary;
+
     public static void ApplyResources(Application? app)
     {
         if (app is null) return;
+        var next = new Avalonia.Controls.ResourceDictionary();
         foreach (var (key, value) in ActiveTable())
         {
-            app.Resources[$"L10n.{key}"] = value;
+            next[$"L10n.{key}"] = value;
         }
+        var merged = app.Resources.MergedDictionaries;
+        if (_l10nDictionary is not null)
+        {
+            var index = merged.IndexOf(_l10nDictionary);
+            if (index >= 0) merged[index] = next;
+            else merged.Add(next);
+        }
+        else
+        {
+            merged.Add(next);
+        }
+        _l10nDictionary = next;
     }
 
     public static string T(string key) => ActiveTable().TryGetValue(key, out var value) ? value : ZhCn.GetValueOrDefault(key, key);
 
     public static string F(string key, params object?[] args) => string.Format(CultureInfo.CurrentCulture, T(key), args);
+
+    public static string FormatError(Exception ex)
+    {
+        if (ex is TermFold.Sessions.SessionException se && !string.IsNullOrWhiteSpace(se.Code))
+        {
+            var key = $"Error.Session.{se.Code}";
+            if (ActiveTable().TryGetValue(key, out var localized) || ZhCn.TryGetValue(key, out localized))
+            {
+                return localized;
+            }
+        }
+        if (ex is UpdateException ue && !string.IsNullOrWhiteSpace(ue.Code))
+        {
+            var key = $"Error.Update.{ue.Code}";
+            if (ActiveTable().TryGetValue(key, out var localized) || ZhCn.TryGetValue(key, out localized))
+            {
+                return localized;
+            }
+        }
+        if (ex is System.Net.Http.HttpRequestException) return T("Error.Network");
+        if (ex is TimeoutException or TaskCanceledException) return T("Error.Timeout");
+        return ex.Message;
+    }
 
     public static IReadOnlyList<string> DisplayLabels() =>
     [
@@ -328,6 +366,15 @@ internal static class Strings
         ["Shortcut.project.filter"] = "筛选项目或会话",
         ["Shortcut.sidebar.toggle"] = "收起 / 展开左侧面板",
         ["Shortcut.inspector.toggle"] = "切换会话详情面板",
+        ["Shortcut.terminal.zoom-in"] = "放大终端字号",
+        ["Shortcut.terminal.zoom-out"] = "缩小终端字号",
+        ["Shortcut.terminal.zoom-reset"] = "重置终端字号",
+        ["Shortcut.window.fullscreen"] = "切换全屏（Alt+Enter 同样可用）",
+        ["Shortcut.window.settings"] = "打开设置",
+        ["Shortcut.window.material-cycle"] = "循环切换透明材质",
+        ["Shortcut.window.opacity-up"] = "提高窗口背景不透明度",
+        ["Shortcut.window.opacity-down"] = "降低窗口背景不透明度",
+        ["Shortcut.window.opacity-reset"] = "恢复窗口背景不透明度",
         ["Tray.Open"] = "打开 TermFold",
         ["Tray.NewWorkspace"] = "新建工作区",
         ["Tray.RestartHost"] = "重启后台",
@@ -512,7 +559,57 @@ internal static class Strings
         ["Updates.AutoDownload"] = "发现更新后自动下载（可在状态栏查看进度）",
         ["Updates.ChannelNote"] = "stable 接收正式版；preview 接收预览版。切换通道不会降级。安装包始终先做 SHA256 校验，安装前会自动关闭后台并退出工作台，完成后自动打开新版本。",
         ["Updates.Remaining"] = "  ·  剩余 {0}",
-        ["Dialog.EnvFormatErr"] = "环境变量请按每行 KEY=VALUE 填写。"
+        ["Dialog.EnvFormatErr"] = "环境变量请按每行 KEY=VALUE 填写。",
+        ["Settings.Tab.Appearance"] = "外观与语言",
+        ["Settings.Tab.Terminal"] = "终端",
+        ["Settings.Tab.Session"] = "会话与恢复",
+        ["Settings.Tab.Tools"] = "工具与更新",
+        ["Settings.AddCliToPath"] = "将 termfold CLI 加入 PATH",
+        ["Settings.CliPathAdded"] = "termfold CLI 已加入 PATH ✓",
+        ["Settings.CliPathMissing"] = "未在当前目录检测到 cli/termfold，请使用发布包或重新构建后重试。",
+        ["Settings.CliPathAddedNotice"] = "已将 {0} 加入用户 PATH，新开终端即可使用 termfold 命令。",
+        ["Settings.CliPathLinkedNotice"] = "已创建软链接 {0}，若尚未生效请确保 ~/.local/bin 在 PATH 中。",
+        ["A11y.CommandPalette"] = "命令面板",
+        ["A11y.ToggleTheme"] = "切换主题",
+        ["A11y.Settings"] = "设置",
+        ["A11y.SearchProjects"] = "搜索项目",
+        ["A11y.AddProject"] = "添加项目目录",
+        ["A11y.FilterProjects"] = "筛选项目或会话",
+        ["A11y.CloseInspector"] = "关闭详情",
+        ["A11y.ToggleSidebar"] = "切换左侧面板",
+        ["A11y.GitStatus"] = "Git 状态",
+        ["A11y.UpdateStatus"] = "更新状态",
+        ["A11y.ToggleInspector"] = "切换详情面板",
+        ["Error.Network"] = "网络请求失败，请检查网络连接或代理设置。",
+        ["Error.Timeout"] = "操作超时，请稍后重试。",
+        ["Error.Session.already-attached"] = "该会话已有其他终端连接，请稍后重试。",
+        ["Error.Session.exited"] = "终端会话已退出。",
+        ["Error.Session.restarting"] = "终端会话正在重启中。",
+        ["Error.Session.not-found"] = "未找到指定的终端会话。",
+        ["Error.Session.already-exists"] = "该会话 ID 已存在。",
+        ["Error.Session.invalid-directory"] = "工作目录不存在或无法访问。",
+        ["Error.Session.spawn-failed"] = "启动终端进程失败，请检查可执行文件与工作目录。",
+        ["Error.Session.invalid-argument"] = "会话请求参数无效。",
+        ["Error.Session.host-stopping"] = "本地会话后台正在退出。",
+        ["Error.Session.protocol-mismatch"] = "本地会话后台协议版本不兼容，请重启后台服务。",
+        ["Error.Session.host-not-found"] = "未找到会话后台程序 TermFold.SessionHost，请确认安装包完整。",
+        ["Error.Session.host-start-failed"] = "无法启动本地会话后台进程。",
+        ["Error.Session.host-timeout"] = "等待本地会话后台就绪超时，请检查后台日志。",
+        ["Error.Session.host-disconnected"] = "与本地会话后台的连接已断开。",
+        ["Error.Session.unexpected-response"] = "本地会话后台返回了异常响应。",
+        ["Error.Update.invalid-version"] = "版本号格式错误。",
+        ["Error.Update.unknown-channel"] = "未知更新通道。",
+        ["Error.Update.empty-manifest"] = "更新清单为空。",
+        ["Error.Update.manifest-mismatch"] = "更新清单通道或版本不匹配。",
+        ["Error.Update.manifest-missing-signature"] = "更新清单缺少签名。",
+        ["Error.Update.manifest-invalid-signature"] = "更新清单签名无效，可能已被篡改。",
+        ["Error.Update.package-version-mismatch"] = "更新包与清单版本不匹配。",
+        ["Error.Update.package-source-invalid"] = "更新包下载地址来源无效。",
+        ["Error.Update.package-metadata-invalid"] = "更新包元数据校验失败。",
+        ["Error.Update.package-length-mismatch"] = "更新包文件大小与声明不符。",
+        ["Error.Update.package-size-exceeded"] = "更新包下载大小超出声明长度。",
+        ["Error.Update.package-incomplete"] = "更新包下载不完整，请重试。",
+        ["Error.Update.package-hash-mismatch"] = "更新包 SHA256 校验失败。"
     };
 
     private static readonly Dictionary<string, string> ZhTw = new(StringComparer.Ordinal)
@@ -761,6 +858,15 @@ internal static class Strings
         ["Shortcut.project.filter"] = "篩選專案或工作階段",
         ["Shortcut.sidebar.toggle"] = "收合 / 展開左側面板",
         ["Shortcut.inspector.toggle"] = "切換工作階段詳情面板",
+        ["Shortcut.terminal.zoom-in"] = "放大終端機字型大小",
+        ["Shortcut.terminal.zoom-out"] = "縮小終端機字型大小",
+        ["Shortcut.terminal.zoom-reset"] = "重設終端機字型大小",
+        ["Shortcut.window.fullscreen"] = "切換全螢幕（Alt+Enter 同樣可用）",
+        ["Shortcut.window.settings"] = "開啟設定",
+        ["Shortcut.window.material-cycle"] = "循環切換透明材質",
+        ["Shortcut.window.opacity-up"] = "提高視窗背景不透明度",
+        ["Shortcut.window.opacity-down"] = "降低視窗背景不透明度",
+        ["Shortcut.window.opacity-reset"] = "恢復視窗背景不透明度",
         ["Tray.Open"] = "開啟 TermFold",
         ["Tray.NewWorkspace"] = "新增工作區",
         ["Tray.RestartHost"] = "重啟後台",
@@ -945,7 +1051,57 @@ internal static class Strings
         ["Updates.AutoDownload"] = "發現更新後自動下載（可在狀態列檢視進度）",
         ["Updates.ChannelNote"] = "stable 接收正式版；preview 接收預覽版。切換通道不會降版。安裝檔始終先做 SHA256 校驗，安裝前會自動關閉後台並結束工作台。",
         ["Updates.Remaining"] = "  ·  剩餘 {0}",
-        ["Dialog.EnvFormatErr"] = "環境變數請依每行 KEY=VALUE 填寫。"
+        ["Dialog.EnvFormatErr"] = "環境變數請依每行 KEY=VALUE 填寫。",
+        ["Settings.Tab.Appearance"] = "外觀與語言",
+        ["Settings.Tab.Terminal"] = "終端機",
+        ["Settings.Tab.Session"] = "會話與復原",
+        ["Settings.Tab.Tools"] = "工具與更新",
+        ["Settings.AddCliToPath"] = "將 termfold CLI 加入 PATH",
+        ["Settings.CliPathAdded"] = "termfold CLI 已加入 PATH ✓",
+        ["Settings.CliPathMissing"] = "未在目前目錄偵測到 cli/termfold，請使用發佈套件或重新建置後重試。",
+        ["Settings.CliPathAddedNotice"] = "已將 {0} 加入使用者 PATH，重開終端機即可使用 termfold 指令。",
+        ["Settings.CliPathLinkedNotice"] = "已建立軟連結 {0}，若尚未生效請確認 ~/.local/bin 在 PATH 中。",
+        ["A11y.CommandPalette"] = "指令面板",
+        ["A11y.ToggleTheme"] = "切換主題",
+        ["A11y.Settings"] = "設定",
+        ["A11y.SearchProjects"] = "搜尋專案",
+        ["A11y.AddProject"] = "新增專案目錄",
+        ["A11y.FilterProjects"] = "篩選專案或會話",
+        ["A11y.CloseInspector"] = "關閉詳情",
+        ["A11y.ToggleSidebar"] = "切換左側面板",
+        ["A11y.GitStatus"] = "Git 狀態",
+        ["A11y.UpdateStatus"] = "更新狀態",
+        ["A11y.ToggleInspector"] = "切換詳情面板",
+        ["Error.Network"] = "網路請求失敗，請檢查網路連線或代理設定。",
+        ["Error.Timeout"] = "操作逾時，請稍後重試。",
+        ["Error.Session.already-attached"] = "該會話已有其他終端機連線，請稍後重試。",
+        ["Error.Session.exited"] = "終端機會話已結束。",
+        ["Error.Session.restarting"] = "終端機會話正在重新啟動。",
+        ["Error.Session.not-found"] = "找不到指定的終端機會話。",
+        ["Error.Session.already-exists"] = "該會話 ID 已存在。",
+        ["Error.Session.invalid-directory"] = "工作目錄不存在或無法存取。",
+        ["Error.Session.spawn-failed"] = "啟動終端機處理序失敗，請檢查執行檔與工作目錄。",
+        ["Error.Session.invalid-argument"] = "會話請求參數無效。",
+        ["Error.Session.host-stopping"] = "本地會話背景服務正在結束。",
+        ["Error.Session.protocol-mismatch"] = "本地會話背景協定版本不相容，請重新啟動背景服務。",
+        ["Error.Session.host-not-found"] = "找不到會話背景程式 TermFold.SessionHost，請確認安裝套件完整。",
+        ["Error.Session.host-start-failed"] = "無法啟動本地會話背景處理序。",
+        ["Error.Session.host-timeout"] = "等待本地會話背景就緒逾時，請檢查背景記錄。",
+        ["Error.Session.host-disconnected"] = "與本地會話背景的連線已中斷。",
+        ["Error.Session.unexpected-response"] = "本地會話背景傳回了異常回應。",
+        ["Error.Update.invalid-version"] = "版本號格式錯誤。",
+        ["Error.Update.unknown-channel"] = "未知更新通道。",
+        ["Error.Update.empty-manifest"] = "更新清單為空。",
+        ["Error.Update.manifest-mismatch"] = "更新清單通道或版本不符。",
+        ["Error.Update.manifest-missing-signature"] = "更新清單缺少簽章。",
+        ["Error.Update.manifest-invalid-signature"] = "更新清單簽章無效，可能已被竄改。",
+        ["Error.Update.package-version-mismatch"] = "更新套件與清單版本不符。",
+        ["Error.Update.package-source-invalid"] = "更新套件下載來源無效。",
+        ["Error.Update.package-metadata-invalid"] = "更新套件中繼資料驗證失敗。",
+        ["Error.Update.package-length-mismatch"] = "更新套件檔案大小與宣告不符。",
+        ["Error.Update.package-size-exceeded"] = "更新套件下載大小超出宣告長度。",
+        ["Error.Update.package-incomplete"] = "更新套件下載不完整，請重試。",
+        ["Error.Update.package-hash-mismatch"] = "更新套件 SHA256 驗證失敗。"
     };
 
     private static readonly Dictionary<string, string> EnUs = new(StringComparer.Ordinal)
@@ -1194,6 +1350,15 @@ internal static class Strings
         ["Shortcut.project.filter"] = "Filter Projects or Sessions",
         ["Shortcut.sidebar.toggle"] = "Toggle Sidebar",
         ["Shortcut.inspector.toggle"] = "Toggle Details Panel",
+        ["Shortcut.terminal.zoom-in"] = "Zoom In Terminal",
+        ["Shortcut.terminal.zoom-out"] = "Zoom Out Terminal",
+        ["Shortcut.terminal.zoom-reset"] = "Reset Terminal Zoom",
+        ["Shortcut.window.fullscreen"] = "Toggle Fullscreen (Alt+Enter also works)",
+        ["Shortcut.window.settings"] = "Open Settings",
+        ["Shortcut.window.material-cycle"] = "Cycle Backdrop Material",
+        ["Shortcut.window.opacity-up"] = "Increase Window Opacity",
+        ["Shortcut.window.opacity-down"] = "Decrease Window Opacity",
+        ["Shortcut.window.opacity-reset"] = "Reset Window Opacity",
         ["Tray.Open"] = "Open TermFold",
         ["Tray.NewWorkspace"] = "New Workspace",
         ["Tray.RestartHost"] = "Restart Host",
@@ -1378,6 +1543,56 @@ internal static class Strings
         ["Updates.AutoDownload"] = "Download updates automatically in background",
         ["Updates.ChannelNote"] = "Stable receives releases; Preview receives pre-releases. Packages are SHA256-verified before install.",
         ["Updates.Remaining"] = "  ·  {0} left",
-        ["Dialog.EnvFormatErr"] = "Environment variables must be KEY=VALUE, one per line."
+        ["Dialog.EnvFormatErr"] = "Environment variables must be KEY=VALUE, one per line.",
+        ["Settings.Tab.Appearance"] = "Appearance & Language",
+        ["Settings.Tab.Terminal"] = "Terminal",
+        ["Settings.Tab.Session"] = "Session & Recovery",
+        ["Settings.Tab.Tools"] = "Tools & Updates",
+        ["Settings.AddCliToPath"] = "Add termfold CLI to PATH",
+        ["Settings.CliPathAdded"] = "termfold CLI on PATH ✓",
+        ["Settings.CliPathMissing"] = "cli/termfold was not found beside the app; build or use a release package.",
+        ["Settings.CliPathAddedNotice"] = "Added {0} to your user PATH. Open a new terminal to run termfold.",
+        ["Settings.CliPathLinkedNotice"] = "Created symlink {0}. Ensure ~/.local/bin is on your PATH.",
+        ["A11y.CommandPalette"] = "Command Palette",
+        ["A11y.ToggleTheme"] = "Toggle Theme",
+        ["A11y.Settings"] = "Settings",
+        ["A11y.SearchProjects"] = "Search Projects",
+        ["A11y.AddProject"] = "Add Project Directory",
+        ["A11y.FilterProjects"] = "Filter Projects or Sessions",
+        ["A11y.CloseInspector"] = "Close Inspector",
+        ["A11y.ToggleSidebar"] = "Toggle Sidebar",
+        ["A11y.GitStatus"] = "Git Status",
+        ["A11y.UpdateStatus"] = "Update Status",
+        ["A11y.ToggleInspector"] = "Toggle Inspector",
+        ["Error.Network"] = "Network request failed. Check your connection or proxy settings.",
+        ["Error.Timeout"] = "The operation timed out. Please try again.",
+        ["Error.Session.already-attached"] = "Another terminal client is already attached to this session.",
+        ["Error.Session.exited"] = "The terminal session has already exited.",
+        ["Error.Session.restarting"] = "The terminal session is currently restarting.",
+        ["Error.Session.not-found"] = "The requested terminal session was not found.",
+        ["Error.Session.already-exists"] = "A session with this ID already exists.",
+        ["Error.Session.invalid-directory"] = "The working directory does not exist or is inaccessible.",
+        ["Error.Session.spawn-failed"] = "Failed to spawn terminal process. Check the executable and working directory.",
+        ["Error.Session.invalid-argument"] = "Invalid session request argument.",
+        ["Error.Session.host-stopping"] = "The local session host is shutting down.",
+        ["Error.Session.protocol-mismatch"] = "Local session host protocol version is incompatible; please restart the host.",
+        ["Error.Session.host-not-found"] = "Session host executable TermFold.SessionHost was not found.",
+        ["Error.Session.host-start-failed"] = "Failed to start the local session host process.",
+        ["Error.Session.host-timeout"] = "Timed out waiting for the local session host to become ready.",
+        ["Error.Session.host-disconnected"] = "Disconnected from the local session host.",
+        ["Error.Session.unexpected-response"] = "Received an unexpected response from the local session host.",
+        ["Error.Update.invalid-version"] = "Invalid version format.",
+        ["Error.Update.unknown-channel"] = "Unknown update channel.",
+        ["Error.Update.empty-manifest"] = "Update manifest is empty.",
+        ["Error.Update.manifest-mismatch"] = "Update manifest channel or version mismatch.",
+        ["Error.Update.manifest-missing-signature"] = "Update manifest signature is missing.",
+        ["Error.Update.manifest-invalid-signature"] = "Update manifest signature is invalid.",
+        ["Error.Update.package-version-mismatch"] = "Update package does not match manifest version.",
+        ["Error.Update.package-source-invalid"] = "Update package download URL is invalid.",
+        ["Error.Update.package-metadata-invalid"] = "Update package metadata validation failed.",
+        ["Error.Update.package-length-mismatch"] = "Update package size does not match declared length.",
+        ["Error.Update.package-size-exceeded"] = "Update package download exceeded declared size.",
+        ["Error.Update.package-incomplete"] = "Update package download is incomplete. Please try again.",
+        ["Error.Update.package-hash-mismatch"] = "Update package SHA256 verification failed."
     };
 }

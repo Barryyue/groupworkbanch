@@ -12,7 +12,10 @@ internal static class UpdateRunner
     private const int HealthCheckSeconds = 8;
 
     internal static async Task<bool> ApplyAsync(UpdateInstallPlan plan, IProgress<(string Step, double Value)>? progress,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default) => (await ApplyDetailedAsync(plan, progress, cancellationToken)).Success;
+
+    internal static async Task<(bool Success, string? Error)> ApplyDetailedAsync(UpdateInstallPlan plan,
+        IProgress<(string Step, double Value)>? progress, CancellationToken cancellationToken = default)
     {
         plan.Validate();
         void Report(string step, double value) => progress?.Report((step, value));
@@ -21,7 +24,7 @@ internal static class UpdateRunner
         if (plan.ParentProcessId > 0 && !await WaitForExitAsync(plan.ParentProcessId, TimeSpan.FromSeconds(90), cancellationToken))
         {
             Serilog.Log.Warning("[update] The previous instance did not exit, aborting");
-            return false;
+            return (false, "Previous instance did not exit in time.");
         }
 
         var swapped = false;
@@ -34,39 +37,81 @@ internal static class UpdateRunner
                 UpdateInstaller.ExtractZip(plan.PayloadPath!, plan.StagingDirectory,
                     fraction => Report("正在解压更新包…", 0.15 + fraction * 0.45), cancellationToken);
                 Report("正在替换文件…", 0.65);
+                await ReleaseInstallDirectoryLocksAsync(plan.InstallDirectory, cancellationToken);
                 UpdateInstaller.Swap(plan.InstallDirectory, plan.StagingDirectory, plan.BackupDirectory);
                 swapped = true;
             }
             else
             {
                 Report("正在运行安装程序…", 0.2);
-                if (!await RunInstallerAsync(plan, cancellationToken)) { Report("安装程序未完成", 0.9); return false; }
+                if (!await RunInstallerAsync(plan, cancellationToken)) { Report("安装程序未完成", 0.9); return (false, "Installer exited with a non-zero code."); }
                 swapped = true;
             }
 
             Report("正在启动新版本…", 0.8);
-            if (!plan.Relaunch) { CleanupBackup(plan); return true; }
+            if (!plan.Relaunch) { CleanupBackup(plan); return (true, null); }
 
             using var launched = Start(Path.Combine(plan.InstallDirectory, plan.ExecutableName), plan.InstallDirectory);
-            if (launched is null) { Report("新版本启动失败", 0.9); Rollback(plan); return false; }
+            if (launched is null) { Report("新版本启动失败", 0.9); Rollback(plan); return (false, "Failed to launch the updated executable."); }
 
             Report("正在确认新版本可以运行…", 0.9);
             if (await SurvivesAsync(launched, TimeSpan.FromSeconds(HealthCheckSeconds)))
             {
                 Report("安装完成", 1);
                 CleanupBackup(plan);
-                return true;
+                return (true, null);
             }
             Serilog.Log.Warning("[update] The new build exited during the health check, rolling back");
             Rollback(plan);
-            return false;
+            return (false, "Updated executable exited during startup health check.");
         }
         catch (Exception ex)
         {
             Serilog.Log.Error(ex, "[update] Applying the update failed");
             if (swapped) Rollback(plan);
-            return false;
+            return (false, ex.Message);
         }
+    }
+
+    private static async Task ReleaseInstallDirectoryLocksAsync(string installDirectory, CancellationToken cancellationToken)
+    {
+        var root = Path.TrimEndingDirectorySeparator(Path.GetFullPath(installDirectory)) + Path.DirectorySeparatorChar;
+        var comparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+        var watch = Stopwatch.StartNew();
+        while (watch.Elapsed < TimeSpan.FromSeconds(4))
+        {
+            if (!FindLockedHostProcesses(root, comparison).Any()) return;
+            await Task.Delay(200, cancellationToken);
+        }
+        foreach (var process in FindLockedHostProcesses(root, comparison))
+        {
+            try { process.Kill(entireProcessTree: true); }
+            catch { /* Ignore races with already exiting processes. */ }
+            finally { process.Dispose(); }
+        }
+    }
+
+    private static List<Process> FindLockedHostProcesses(string installPrefix, StringComparison comparison)
+    {
+        var matches = new List<Process>();
+        foreach (var name in new[] { "TermFold.SessionHost", "Workbench.SessionHost", "termfold" })
+        {
+            foreach (var process in Process.GetProcessesByName(name))
+            {
+                try
+                {
+                    if (process.Id != Environment.ProcessId && process.MainModule?.FileName is { } exe
+                        && Path.GetFullPath(exe).StartsWith(installPrefix, comparison))
+                    {
+                        matches.Add(process);
+                        continue;
+                    }
+                }
+                catch { /* Access denied or exited while inspecting. */ }
+                process.Dispose();
+            }
+        }
+        return matches;
     }
 
     private static void PrepareStaging(UpdateInstallPlan plan)
