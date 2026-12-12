@@ -64,7 +64,8 @@ internal sealed record UpdateProgress(long Received, long Total, double BytesPer
 
 internal sealed class UpdateService
 {
-    public const string Repository = "Barryyue/termfold";
+    /// <summary>Canonical owner/repository. Comparisons are case-insensitive because GitHub names are.</summary>
+    public const string Repository = "Barryyue/TermFold";
     private static readonly HttpClient SharedClient = CreateClient();
     private readonly HttpClient Client;
     internal UpdateService(HttpClient? client = null) => Client = client ?? SharedClient;
@@ -100,11 +101,17 @@ internal sealed class UpdateService
         ValidateAsset(asset, manifest.Version);
         return new(manifest, asset);
     }
-    private static void ValidateAsset(UpdateAsset asset, string version)
+    /// <summary>
+    /// GitHub owner/repository names are case-insensitive, and this repository was renamed from
+    /// "termfold" to "TermFold". Manifests published before and after that rename carry the same
+    /// assets under different casing, so the repository segment is compared without case.
+    /// </summary>
+    internal static void ValidateAsset(UpdateAsset asset, string version)
     {
+        const StringComparison pathComparison = StringComparison.OrdinalIgnoreCase;
         var expected = $"/{Repository}/releases/download/v{version}/{asset.FileName}";
-        if (!Uri.TryCreate(asset.Url, UriKind.Absolute, out var boundUri) || boundUri.AbsolutePath != expected || !asset.FileName.StartsWith($"TermFold-{version}-{asset.Runtime}", StringComparison.Ordinal)) throw new InvalidDataException("更新包与版本不匹配。");
-        if (!Uri.TryCreate(asset.Url, UriKind.Absolute, out var uri) || uri.Scheme != "https" || uri.Host != "github.com" || !uri.AbsolutePath.StartsWith($"/{Repository}/releases/download/", StringComparison.Ordinal) || !string.IsNullOrEmpty(uri.Query) || !string.IsNullOrEmpty(uri.Fragment)) throw new InvalidDataException("更新包来源错误。");
+        if (!Uri.TryCreate(asset.Url, UriKind.Absolute, out var boundUri) || !boundUri.AbsolutePath.Equals(expected, pathComparison) || !asset.FileName.StartsWith($"TermFold-{version}-{asset.Runtime}", StringComparison.Ordinal)) throw new InvalidDataException("更新包与版本不匹配。");
+        if (!Uri.TryCreate(asset.Url, UriKind.Absolute, out var uri) || uri.Scheme != "https" || !uri.Host.Equals("github.com", StringComparison.OrdinalIgnoreCase) || !uri.AbsolutePath.StartsWith($"/{Repository}/releases/download/", pathComparison) || !string.IsNullOrEmpty(uri.Query) || !string.IsNullOrEmpty(uri.Fragment)) throw new InvalidDataException("更新包来源错误。");
         if (asset.FileName != Path.GetFileName(asset.FileName) || asset.FileName.IndexOfAny(['/', '\\', ':']) >= 0 || string.IsNullOrWhiteSpace(asset.FileName) || asset.Size <= 0 || asset.Size > 2L * 1024 * 1024 * 1024 || asset.Sha256.Length != 64 || !asset.Sha256.All(Uri.IsHexDigit)) throw new InvalidDataException("更新包元数据错误。");
     }
     /// <summary>
