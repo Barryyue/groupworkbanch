@@ -30,8 +30,11 @@
     <!-- Same trick as SessionHost: PublishCli publishes the CLI through a raw MSBuild task, which never
          restores it, so a publish with a RuntimeIdentifier hit NETSDK1047 (no net10.0/<rid> asset target).
          A reference with ReferenceOutputAssembly=false puts the CLI into the restore closure without
-         linking its assemblies into the desktop build. -->
-    <ProjectReference Include="../TermFold.Cli/TermFold.Cli.csproj" ReferenceOutputAssembly="false" />
+         linking its assemblies into the desktop build.
+         Private=false keeps ProjectReference copy-local off: the CLI's apphost is termfold.exe, so its
+         termfold.deps.json/termfold.runtimeconfig.json land next to TermFold.exe and, on a case-insensitive
+         filesystem, overwrite the desktop app's own TermFold.deps.json - the app then dies before it can log. -->
+    <ProjectReference Include="../TermFold.Cli/TermFold.Cli.csproj" ReferenceOutputAssembly="false" Private="false" />
   </ItemGroup>
   <ItemGroup>
     <!-- Colour presets compiled into a theme package; registered from Program.BuildAvaloniaApp. -->
