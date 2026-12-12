@@ -17,7 +17,7 @@
 
 最终包统一输出到 `artifacts/releases/<version>/packages/`，不再写入旧的 `artifacts/packages/`。`create-channel-manifest.ps1` 默认读取同一版本目录；GitHub Actions 上传、下载、生成清单和发布步骤均遵循该路径。完整目录约定及每版内容见 [版本规划](../docs/roadmap.md)。
 
-当前源码版本为 `0.1.0-preview.2`，下一次正式打包输出到 `artifacts/releases/0.1.0-preview.2/packages/`；现有 `0.1.0-preview.1` 交付保留。本次整改仅更新源码和验收，不生成或发布新版本安装包。不要用 `final`、`refresh`、`r2/r3` 代替版本号。
+当前源码版本为 `0.1.0-preview.7`，打包输出到 `artifacts/releases/0.1.0-preview.7/packages/`；`0.1.0-preview.6` 及更早的交付保留。不要用 `final`、`refresh`、`r2/r3` 代替版本号。
 
 Windows 安装/卸载会检测当前安装路径下的 SessionHost；有运行中后台时先确认结束会话，静默模式停止操作并要求用户先关闭。新版发布目录包含 `host/shutdown-supported`，安装器优先调用 `TermFold.exe --shutdown-host` 等待 PTY 和后台退出；旧预览版仅对匹配安装路径的后台 PID 使用进程树结束。自定义数据目录的后台也受进程路径检测保护；请先关闭其会话再升级。钩子已通过 Inno 编译，干净机器上的安装/升级/卸载仍需发布验收。
 
