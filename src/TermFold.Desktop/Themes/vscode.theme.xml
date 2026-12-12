@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The VS Code colour preset. Appearance and density stay open: the user picks dark or light, and the app runs
+     the compact density. Seeds (primary, base background and base text) let Ant Design derive every state colour;
+     the layout, container and elevated backgrounds, the secondary border and the secondary text are pinned to the
+     preset so the window keeps the exact palette it is named after. -->
+<Theme xmlns="https://atomui.net/schemas/theme/v2"
+       Id="vscode"
+       Name="VS Code"
+       Language="AntDesign">
+  <When Appearance="Dark">
+    <Tokens>
+      <Token Name="ColorPrimary" Value="#007ACC" />
+      <Token Name="ColorLink" Value="#007ACC" />
+      <Token Name="ColorBgBase" Value="#1E1E1E" />
+      <Token Name="ColorTextBase" Value="#CCCCCC" />
+      <Token Name="ColorBgLayout" Value="#1E1E1E" />
+      <Token Name="ColorBgContainer" Value="#252526" />
+      <Token Name="ColorBgElevated" Value="#2D2D30" />
+      <Token Name="ColorBorderSecondary" Value="#3E3E42" />
+      <Token Name="ColorTextSecondary" Value="#858585" />
+    </Tokens>
+  </When>
+  <When Appearance="Light">
+    <Tokens>
+      <Token Name="ColorPrimary" Value="#007ACC" />
+      <Token Name="ColorLink" Value="#007ACC" />
+      <Token Name="ColorBgBase" Value="#FFFFFF" />
+      <Token Name="ColorTextBase" Value="#333333" />
+      <Token Name="ColorBgLayout" Value="#FFFFFF" />
+      <Token Name="ColorBgContainer" Value="#F3F3F3" />
+      <Token Name="ColorBgElevated" Value="#EAEAEA" />
+      <Token Name="ColorBorderSecondary" Value="#D4D4D4" />
+      <Token Name="ColorTextSecondary" Value="#767676" />
+    </Tokens>
+  </When>
+</Theme>

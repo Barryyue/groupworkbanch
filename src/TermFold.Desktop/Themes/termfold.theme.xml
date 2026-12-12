@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The TermFold colour preset. Appearance and density stay open: the user picks dark or light, and the app runs
+     the compact density. Seeds (primary, base background and base text) let Ant Design derive every state colour;
+     the layout, container and elevated backgrounds, the secondary border and the secondary text are pinned to the
+     preset so the window keeps the exact palette it is named after. -->
+<Theme xmlns="https://atomui.net/schemas/theme/v2"
+       Id="termfold"
+       Name="TermFold"
+       Language="AntDesign">
+  <When Appearance="Dark">
+    <Tokens>
+      <Token Name="ColorPrimary" Value="#719DFF" />
+      <Token Name="ColorLink" Value="#719DFF" />
+      <Token Name="ColorBgBase" Value="#11151B" />
+      <Token Name="ColorTextBase" Value="#DEE5EF" />
+      <Token Name="ColorBgLayout" Value="#11151B" />
+      <Token Name="ColorBgContainer" Value="#191E26" />
+      <Token Name="ColorBgElevated" Value="#222A36" />
+      <Token Name="ColorBorderSecondary" Value="#2B3442" />
+      <Token Name="ColorTextSecondary" Value="#8995A7" />
+    </Tokens>
+  </When>
+  <When Appearance="Light">
+    <Tokens>
+      <Token Name="ColorPrimary" Value="#356FE0" />
+      <Token Name="ColorLink" Value="#356FE0" />
+      <Token Name="ColorBgBase" Value="#FAFBFD" />
+      <Token Name="ColorTextBase" Value="#1D2838" />
+      <Token Name="ColorBgLayout" Value="#FAFBFD" />
+      <Token Name="ColorBgContainer" Value="#F1F3F7" />
+      <Token Name="ColorBgElevated" Value="#E5EAF2" />
+      <Token Name="ColorBorderSecondary" Value="#D5DBE5" />
+      <Token Name="ColorTextSecondary" Value="#647188" />
+    </Tokens>
+  </When>
+</Theme>

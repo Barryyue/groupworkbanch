@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The GitHub colour preset. Appearance and density stay open: the user picks dark or light, and the app runs
+     the compact density. Seeds (primary, base background and base text) let Ant Design derive every state colour;
+     the layout, container and elevated backgrounds, the secondary border and the secondary text are pinned to the
+     preset so the window keeps the exact palette it is named after. -->
+<Theme xmlns="https://atomui.net/schemas/theme/v2"
+       Id="github"
+       Name="GitHub"
+       Language="AntDesign">
+  <When Appearance="Dark">
+    <Tokens>
+      <Token Name="ColorPrimary" Value="#2F81F7" />
+      <Token Name="ColorLink" Value="#2F81F7" />
+      <Token Name="ColorBgBase" Value="#0D1117" />
+      <Token Name="ColorTextBase" Value="#E6EDF3" />
+      <Token Name="ColorBgLayout" Value="#0D1117" />
+      <Token Name="ColorBgContainer" Value="#161B22" />
+      <Token Name="ColorBgElevated" Value="#21262D" />
+      <Token Name="ColorBorderSecondary" Value="#30363D" />
+      <Token Name="ColorTextSecondary" Value="#8B949E" />
+    </Tokens>
+  </When>
+  <When Appearance="Light">
+    <Tokens>
+      <Token Name="ColorPrimary" Value="#0969DA" />
+      <Token Name="ColorLink" Value="#0969DA" />
+      <Token Name="ColorBgBase" Value="#FFFFFF" />
+      <Token Name="ColorTextBase" Value="#1F2328" />
+      <Token Name="ColorBgLayout" Value="#FFFFFF" />
+      <Token Name="ColorBgContainer" Value="#F6F8FA" />
+      <Token Name="ColorBgElevated" Value="#EAEEF2" />
+      <Token Name="ColorBorderSecondary" Value="#D0D7DE" />
+      <Token Name="ColorTextSecondary" Value="#656D76" />
+    </Tokens>
+  </When>
+</Theme>

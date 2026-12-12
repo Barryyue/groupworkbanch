@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The Atom colour preset. Appearance and density stay open: the user picks dark or light, and the app runs
+     the compact density. Seeds (primary, base background and base text) let Ant Design derive every state colour;
+     the layout, container and elevated backgrounds, the secondary border and the secondary text are pinned to the
+     preset so the window keeps the exact palette it is named after. -->
+<Theme xmlns="https://atomui.net/schemas/theme/v2"
+       Id="atom"
+       Name="Atom"
+       Language="AntDesign">
+  <When Appearance="Dark">
+    <Tokens>
+      <Token Name="ColorPrimary" Value="#61AFEF" />
+      <Token Name="ColorLink" Value="#61AFEF" />
+      <Token Name="ColorBgBase" Value="#282C34" />
+      <Token Name="ColorTextBase" Value="#ABB2BF" />
+      <Token Name="ColorBgLayout" Value="#282C34" />
+      <Token Name="ColorBgContainer" Value="#21252B" />
+      <Token Name="ColorBgElevated" Value="#2C313A" />
+      <Token Name="ColorBorderSecondary" Value="#3E4451" />
+      <Token Name="ColorTextSecondary" Value="#7F848E" />
+    </Tokens>
+  </When>
+  <When Appearance="Light">
+    <Tokens>
+      <Token Name="ColorPrimary" Value="#4078F2" />
+      <Token Name="ColorLink" Value="#4078F2" />
+      <Token Name="ColorBgBase" Value="#FAFAFA" />
+      <Token Name="ColorTextBase" Value="#383A42" />
+      <Token Name="ColorBgLayout" Value="#FAFAFA" />
+      <Token Name="ColorBgContainer" Value="#F0F0F0" />
+      <Token Name="ColorBgElevated" Value="#E5E5E6" />
+      <Token Name="ColorBorderSecondary" Value="#D0D0D0" />
+      <Token Name="ColorTextSecondary" Value="#696C77" />
+    </Tokens>
+  </When>
+</Theme>

@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The IntelliJ IDEA colour preset. Appearance and density stay open: the user picks dark or light, and the app runs
+     the compact density. Seeds (primary, base background and base text) let Ant Design derive every state colour;
+     the layout, container and elevated backgrounds, the secondary border and the secondary text are pinned to the
+     preset so the window keeps the exact palette it is named after. -->
+<Theme xmlns="https://atomui.net/schemas/theme/v2"
+       Id="idea"
+       Name="IntelliJ IDEA"
+       Language="AntDesign">
+  <When Appearance="Dark">
+    <Tokens>
+      <Token Name="ColorPrimary" Value="#589DF6" />
+      <Token Name="ColorLink" Value="#589DF6" />
+      <Token Name="ColorBgBase" Value="#2B2B2B" />
+      <Token Name="ColorTextBase" Value="#A9B7C6" />
+      <Token Name="ColorBgLayout" Value="#2B2B2B" />
+      <Token Name="ColorBgContainer" Value="#323232" />
+      <Token Name="ColorBgElevated" Value="#3C3F41" />
+      <Token Name="ColorBorderSecondary" Value="#4C5052" />
+      <Token Name="ColorTextSecondary" Value="#808080" />
+    </Tokens>
+  </When>
+  <When Appearance="Light">
+    <Tokens>
+      <Token Name="ColorPrimary" Value="#3574F0" />
+      <Token Name="ColorLink" Value="#3574F0" />
+      <Token Name="ColorBgBase" Value="#F7F8FA" />
+      <Token Name="ColorTextBase" Value="#202124" />
+      <Token Name="ColorBgLayout" Value="#F7F8FA" />
+      <Token Name="ColorBgContainer" Value="#FFFFFF" />
+      <Token Name="ColorBgElevated" Value="#EAF2FF" />
+      <Token Name="ColorBorderSecondary" Value="#D7DBE2" />
+      <Token Name="ColorTextSecondary" Value="#687385" />
+    </Tokens>
+  </When>
+</Theme>
