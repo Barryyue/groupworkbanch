@@ -27,6 +27,11 @@
     <ProjectReference Include="../TermFold.Data/TermFold.Data.csproj" />
     <ProjectReference Include="../TermFold.Sessions/TermFold.Sessions.csproj" />
     <ProjectReference Include="../TermFold.SessionHost/TermFold.SessionHost.csproj" ReferenceOutputAssembly="false" />
+    <!-- Same trick as SessionHost: PublishCli publishes the CLI through a raw MSBuild task, which never
+         restores it, so a publish with a RuntimeIdentifier hit NETSDK1047 (no net10.0/<rid> asset target).
+         A reference with ReferenceOutputAssembly=false puts the CLI into the restore closure without
+         linking its assemblies into the desktop build. -->
+    <ProjectReference Include="../TermFold.Cli/TermFold.Cli.csproj" ReferenceOutputAssembly="false" />
   </ItemGroup>
   <ItemGroup>
     <!-- Colour presets compiled into a theme package; registered from Program.BuildAvaloniaApp. -->
