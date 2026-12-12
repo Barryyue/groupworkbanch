@@ -278,3 +278,19 @@
 | macOS 断言 `child working directory preserves spaces` 失败 | `/var` 是 `/private/var` 的符号链接，且长路径在 120 列 PTY 里会折行截断 base64；子进程改为把 cwd 写进文件回报，比较前对两边做规范路径解析 |
 | AlmaLinux 安装依赖失败：`curl-minimal` 与 `curl` 互斥 | 仅在缺少 `curl` 命令时安装，优先 `curl-minimal` |
 | CI 失败只能靠人工贴日志 | 冒烟与数据验证支持 `TERMFOLD_SMOKE_DIR` / `TERMFOLD_VERIFY_DIR`；CI 失败时上传 `regression-evidence-<runtime 或 distro>`，含宿主日志、状态与数据库快照 |
+## 更新包校验的大小写（0.1.0-preview.8）
+
+现象：preview.7 发布后，本地更新提示「更新包与版本不匹配」，但清单、文件名、SHA256 都正确。
+
+原因：仓库改名为 `Barryyue/TermFold` 后，`GITHUB_REPOSITORY` 变成新大小写，清单里的下载地址随之变成 `.../Barryyue/TermFold/releases/download/...`；而客户端常量仍是 `Barryyue/termfold`，`ValidateAsset` 用序数比较整条路径，于是每个真实清单都被判为不匹配。GitHub 的 owner/repository 本身不区分大小写，这个比较过严。
+
+处理：
+
+| 项 | 说明 |
+|---|---|
+| 客户端比较 | 仓库段改为 `OrdinalIgnoreCase`（主机名同理），版本号、文件名、运行时前缀仍严格匹配；换成别的仓库依旧拒绝 |
+| 常量 | `UpdateService.Repository` 改为规范形式 `Barryyue/TermFold` |
+| 清单生成 | `create-channel-manifest.ps1` 把仓库段统一转小写，这样仍在旧严格比较逻辑上的 preview.6/.7 客户端也能通过校验；GitHub 对大小写不敏感，下载会重定向 |
+| 回归 | UI 回归新增「清单在任意仓库名大小写下都能通过校验」，并断言外部仓库被拒绝 |
+
+验证：UI 回归 61 项通过；`package.ps1` 与 README 里的仓库地址同步为规范大小写。

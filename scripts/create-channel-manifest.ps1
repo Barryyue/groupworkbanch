@@ -2,6 +2,10 @@ param([Parameter(Mandatory)][string]$Version, [Parameter(Mandatory)][ValidateSet
 $ErrorActionPreference = 'Stop'
 if ($Version -notmatch '^\d+\.\d+\.\d+(-preview\.\d+)?$' -or ($Channel -eq 'stable' -and $Version.Contains('-')) -or ($Channel -eq 'preview' -and -not $Version.Contains('-'))) { throw 'Version/channel mismatch.' }
 if ($Repository -notmatch '^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$') { throw 'Invalid GitHub repository.' }
+# GitHub treats owner/repository case-insensitively, and the repository was renamed from "termfold"
+# to "TermFold". Older clients compared the manifest URL case-sensitively, so publish the stable
+# lower-case form: those clients keep validating, and current clients compare without case.
+$Repository = $Repository.ToLowerInvariant()
 if (-not $PackageDirectory) { $PackageDirectory = Join-Path $PSScriptRoot "../artifacts/releases/$Version/packages" }
 $assets = @(Get-ChildItem $PackageDirectory -File | Where-Object { $_.Name -match "^TermFold-$([regex]::Escape($Version))-(win|linux|osx)-(x64|arm64)(-setup\.exe|\.deb|\.rpm|\.pkg\.tar\.zst|\.zip|\.dmg|\.tar\.gz)$" } | ForEach-Object {
   if ($_.Name -notmatch '-((win|linux|osx)-(x64|arm64))') { throw 'Missing runtime.' }
