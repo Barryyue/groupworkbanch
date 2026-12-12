@@ -55,6 +55,10 @@ jobs:
             choco install innosetup --yes --no-progress
             if ($LASTEXITCODE -ne 0) { throw 'Inno Setup installation failed.' }
           }
+          # The wizard ships English / 简体中文 / 繁體中文 and takes the Simplified file from the compiler
+          # (bundled since 6.5.0). Fail here instead of inside a 90-second LZMA2 compression run.
+          $chinese = "${env:ProgramFiles(x86)}\Inno Setup 6\Languages\ChineseSimplified.isl"
+          if (-not (Test-Path $chinese)) { throw "Inno Setup 6.5.0 or newer is required; $chinese is missing." }
       - name: Install Linux packaging tools
         if: runner.os == 'Linux'
         shell: bash

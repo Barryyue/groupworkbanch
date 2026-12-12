@@ -36,6 +36,32 @@ ArchitecturesInstallIn64BitMode=arm64
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 #endif
+; Match the languages the app itself ships (Localization.Strings: zh-CN, zh-TW, en-US). Chinese
+; Simplified is bundled with Inno Setup 6.5.0+; Traditional is taken from jrsoftware's official
+; translation set because the released compiler does not ship it yet (see scripts/languages/).
+; With more than one language the wizard opens on a language picker; the uninstaller reuses the choice.
+LanguageDetectionMethod=uilanguage
+[Languages]
+Name: "english"; MessagesFile: "compiler:Default.isl"
+Name: "chinesesimplified"; MessagesFile: "compiler:Languages\ChineseSimplified.isl"
+Name: "chinesetraditional"; MessagesFile: "languages\ChineseTraditional.isl"
+[CustomMessages]
+; English is the fallback for any language without an override below.
+CreateDesktopIcon=Create a desktop shortcut
+AddCliToPath=Add the termfold CLI to the user PATH
+LaunchApp=Launch TermFold
+HostRunningConfirm=TermFold still has running terminal sessions. Stop them before changing the installation? Session metadata is kept; running commands will end.
+HostStillRunning=Close TermFold terminal sessions before continuing the installation.
+chinesesimplified.CreateDesktopIcon=创建桌面快捷方式
+chinesesimplified.AddCliToPath=将 termfold 命令行工具加入当前用户 PATH
+chinesesimplified.LaunchApp=启动 TermFold
+chinesesimplified.HostRunningConfirm=TermFold 仍有正在运行的终端会话。是否在更改安装前结束它们？会话信息会保留，正在运行的命令会被终止。
+chinesesimplified.HostStillRunning=请先关闭 TermFold 的终端会话，再继续安装。
+chinesetraditional.CreateDesktopIcon=建立桌面捷徑
+chinesetraditional.AddCliToPath=將 termfold 命令列工具加入目前使用者 PATH
+chinesetraditional.LaunchApp=啟動 TermFold
+chinesetraditional.HostRunningConfirm=TermFold 仍有執行中的終端機工作階段。是否在變更安裝前結束它們？工作階段資訊會保留，執行中的命令會被終止。
+chinesetraditional.HostStillRunning=請先關閉 TermFold 的終端機工作階段，再繼續安裝。
 [Files]
 Source: "{#PublishDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 [InstallDelete]
@@ -48,10 +74,10 @@ Type: files; Name: "{app}\host\Workbench.SessionHost.pdb"
 Name: "{group}\TermFold"; Filename: "{app}\TermFold.exe"; IconFilename: "{app}\TermFold.exe"
 Name: "{autodesktop}\TermFold"; Filename: "{app}\TermFold.exe"; IconFilename: "{app}\TermFold.exe"; Tasks: desktopicon
 [Tasks]
-Name: desktopicon; Description: "Create a desktop shortcut"; Flags: unchecked
-Name: addtopath; Description: "Add termfold CLI to user PATH"; Flags: checkedonce
+Name: desktopicon; Description: "{cm:CreateDesktopIcon}"; Flags: unchecked
+Name: addtopath; Description: "{cm:AddCliToPath}"; Flags: checkedonce
 [Run]
-Filename: "{app}\TermFold.exe"; Description: "Launch TermFold"; Flags: nowait postinstall skipifsilent unchecked
+Filename: "{app}\TermFold.exe"; Description: "{cm:LaunchApp}"; Flags: nowait postinstall skipifsilent unchecked
 
 [Code]
 function StopInstalledHost(ForceStop: Boolean): Boolean;
@@ -76,7 +102,7 @@ begin
       if IsUninstaller and UninstallSilent then begin Result := False; Exit; end;
       // The app stops its own host before launching a silent install; interactive installs ask.
       if not ForceStop then begin
-        if MsgBox('TermFold has running terminal sessions. Continue to stop them before changing the installation? Session metadata is retained; running commands will end.', mbConfirmation, MB_YESNO) <> IDYES then begin
+        if MsgBox(ExpandConstant('{cm:HostRunningConfirm}'), mbConfirmation, MB_YESNO) <> IDYES then begin
           Result := False; Exit;
         end;
       end;
@@ -113,7 +139,7 @@ function PrepareToInstall(var NeedsRestart: Boolean): String;
 begin
   Result := '';
   if not StopInstalledHost(WizardSilent) then
-    Result := 'Close TermFold terminal sessions before continuing the installation.';
+    Result := ExpandConstant('{cm:HostStillRunning}');
 end;
 
 function InitializeUninstall(): Boolean;

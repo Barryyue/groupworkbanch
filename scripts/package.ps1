@@ -30,8 +30,20 @@ if ($Runtime.StartsWith('win-')) {
   if (Test-Path $zipPath) { Remove-Item $zipPath -Force }
   Compress-Archive -Path (Join-Path $publish '*') -DestinationPath $zipPath -CompressionLevel Optimal
   $iscc = Get-Command ISCC.exe -ErrorAction SilentlyContinue
-  $compiler = if ($InnoCompiler) { $InnoCompiler } elseif ($iscc) { $iscc.Source } else { "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" }
-  if (-not (Test-Path $compiler)) { throw 'Install Inno Setup 6 or put ISCC.exe on PATH.' }
+  # winget and the Inno Setup installer itself default to a per-user directory on accounts without
+  # admin rights, so the machine-wide path alone is not enough to find the compiler.
+  $candidates = @(
+    $InnoCompiler,
+    $iscc.Source,
+    "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe",
+    "${env:ProgramFiles}\Inno Setup 6\ISCC.exe",
+    (Join-Path $env:LOCALAPPDATA 'Programs\Inno Setup 6\ISCC.exe')
+  ) | Where-Object { $_ }
+  $compiler = $candidates | Where-Object { Test-Path $_ } | Select-Object -First 1
+  if (-not $compiler) { throw "Install Inno Setup 6 or pass -InnoCompiler. Looked for ISCC.exe in: $($candidates -join '; ')" }
+  # installer.iss localizes the wizard; the Simplified Chinese file comes with the compiler (6.5.0+).
+  $chineseMessages = Join-Path (Split-Path $compiler -Parent) 'Languages\ChineseSimplified.isl'
+  if (-not (Test-Path $chineseMessages)) { throw "Inno Setup 6.5.0 or newer is required for the Chinese installer UI; missing $chineseMessages." }
   & $compiler "/DAppVersion=$Version" "/DPublishDir=$publish" "/DOutputDir=$dist" "/DRuntime=$Runtime" "$PSScriptRoot/installer.iss"
   if ($LASTEXITCODE -ne 0) { throw 'Inno Setup failed.' }
 } elseif ($Runtime.StartsWith('linux-')) {
