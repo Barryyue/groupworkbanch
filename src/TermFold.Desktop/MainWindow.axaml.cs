@@ -320,7 +320,7 @@ public sealed partial class MainWindow : Window
                 var btn = NavButton(item.AgentState == "blocked" ? $"● {label}" : $"! {label}");
                 btn.Icon = ThemeTokens.Icon(AntDesignIconKind.BellOutlined);
                 ToolTip.SetTip(btn, item.AgentState == "blocked" ? Localization.Strings.T("Sidebar.AttentionBlocked") : Localization.Strings.F("Sidebar.AttentionExitCode", item.LastCommandExitCode ?? -1));
-                btn.Click += async (_, _) => await JumpToSessionAsync(item);
+                btn.Click += async (_, _) => await Guard(() => JumpToSessionAsync(item));
                 list.Children.Add(btn);
             }
             list.Children.Add(new Separator { Margin = new Thickness(4, 4) });
@@ -414,7 +414,7 @@ public sealed partial class MainWindow : Window
                         };
                         Grid.SetColumn(expander, 1); workspaceLine.Children.Add(expander);
                     }
-                    workspaceButton.Click += async (_, _) => await SelectWorkspaceAsync(workspace);
+                    workspaceButton.Click += async (_, _) => await Guard(() => SelectWorkspaceAsync(workspace));
                     var restart = new MenuItem { Header = Localization.Strings.T("Workspace.Menu.RestartAll") };
                     restart.Click += async (_, _) => await Guard(() => RestartWorkspaceAsync(workspace));
                     var renameWorkspace = new MenuItem { Header = Localization.Strings.T("Workspace.Menu.Rename") };
@@ -435,7 +435,7 @@ public sealed partial class MainWindow : Window
                         sessionButton.Margin = new Thickness(28, 0, 0, 0);
                         if (session.Id == _layout.SelectedSessionId) sessionButton.Classes.Add("active");
                         ToolTip.SetTip(sessionButton, $"{session.Executable}\n{session.WorkingDirectory}\n{session.State}");
-                        sessionButton.Click += async (_, _) => await SelectSessionAsync(session);
+                        sessionButton.Click += async (_, _) => await Guard(() => SelectSessionAsync(session));
                         sessionButton.AddHandler(PointerPressedEvent, (_, e) =>
                         {
                             if (e.ClickCount != 2) return;
@@ -450,7 +450,7 @@ public sealed partial class MainWindow : Window
                     button.Margin = new Thickness(17, 0, 0, 0);
                     if (session.Id == _layout.SelectedSessionId) button.Classes.Add("active");
                     ToolTip.SetTip(button, $"{session.Executable}\n{session.WorkingDirectory}\n{session.State}");
-                    button.Click += async (_, _) => await SelectSessionAsync(session);
+                    button.Click += async (_, _) => await Guard(() => SelectSessionAsync(session));
                     list.Children.Add(button);
                 }
             }

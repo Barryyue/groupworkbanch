@@ -56,6 +56,9 @@ internal static class Program
         var logPath = UpdatePlan is { LogPath.Length: > 0 } updatePlan ? updatePlan.LogPath : Path.Combine(DataDirectory, "logs", "desktop-.log");
         Log.Logger = new LoggerConfiguration().WriteTo.File(logPath,
             rollingInterval: RollingInterval.Day, retainedFileCountLimit: 7).CreateLogger();
+        // Nothing may leave the process without a trace: these land in the same desktop log.
+        AppDomain.CurrentDomain.UnhandledException += (_, e) => Log.Fatal(e.ExceptionObject as Exception, "Unhandled exception");
+        TaskScheduler.UnobservedTaskException += (_, e) => { Log.Error(e.Exception, "Unobserved task exception"); e.SetObserved(); };
 
         if (!SingleInstance.TryAcquire())
         {

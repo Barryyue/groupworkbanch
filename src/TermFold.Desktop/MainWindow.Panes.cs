@@ -304,7 +304,7 @@ public sealed partial class MainWindow
                 if (e.Key == Key.Enter) { e.Handled = true; await CommitPaneTitleAsync(id, editor); }
                 else if (e.Key == Key.Escape) { e.Handled = true; CancelPaneTitleEdit(id); }
             };
-            editor.LostFocus += async (_, _) => await CommitPaneTitleAsync(id, editor);
+            editor.LostFocus += async (_, _) => await Guard(() => CommitPaneTitleAsync(id, editor));
             Grid.SetColumn(editor, 1); header.Children.Add(editor);
             var menuButton = new Button
             {
