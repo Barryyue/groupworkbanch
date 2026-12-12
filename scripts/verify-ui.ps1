@@ -14,7 +14,17 @@ try {
     $process = Start-Process -FilePath $exe -ArgumentList '--verify-ui' -WorkingDirectory $root -PassThru
     if (-not $process.WaitForExit(90000)) { $process.Kill(); throw 'UI verification timed out. Inspect logs in the evidence folder.' }
     $resultPath = Join-Path $evidence 'verification/ui-result.json'
-    if (-not (Test-Path $resultPath)) { throw "No verification result. Inspect $evidence/logs." }
+    if (-not (Test-Path $resultPath)) {
+        # The app can die before it opens its log: a Cli ProjectReference once copied termfold.deps.json next
+        # to TermFold.exe and, on a case-insensitive filesystem, replaced the desktop app's own manifest.
+        # Report the exit code and whatever did get logged instead of a bare "no result".
+        Write-Host "UI verification produced no result (exit code $($process.ExitCode))."
+        foreach ($log in Get-ChildItem (Join-Path $evidence 'logs') -Filter *.log -ErrorAction SilentlyContinue) {
+            Write-Host "--- $($log.Name) (last 40 lines) ---"
+            Get-Content $log.FullName -Tail 40
+        }
+        throw "No verification result (app exited with $($process.ExitCode)). Inspect $evidence."
+    }
     $result = Get-Content -Raw $resultPath | ConvertFrom-Json
     $result | ConvertTo-Json -Depth 10
     if (-not $result.Passed) { throw 'UI verification failed.' }

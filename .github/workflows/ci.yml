@@ -80,7 +80,9 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: windows-ui-acceptance
-          path: artifacts/ui-*/verification/
+          # The whole evidence folder, not just verification/: when the app dies before it writes a result,
+          # logs/ is the only thing that says why.
+          path: artifacts/ui-*/
           if-no-files-found: ignore
       - name: Publish self-contained application
         shell: pwsh
